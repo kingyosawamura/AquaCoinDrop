@@ -51,6 +51,7 @@ local THEME = {
 }
 
 local snap: any = nil
+local refreshCountButtonsRef: (() -> ())? = nil -- 投げる枚数パネルの更新（あとで作る）
 local syncClock = os.clock()
 local goldSelected = false
 local mode = "floor"
@@ -447,8 +448,19 @@ label({
 local jackpotScale = new("UIScale", { Parent = jackpotPanel })
 local jackpotCounter = counter(jackpotLabel)
 
+local lastJackpot = JackpotValue.Value
+
 local function refreshJackpot()
-	jackpotCounter.set(JackpotValue.Value)
+	local value = JackpotValue.Value
+	-- 区切りの枚数を超えたらお知らせ
+	for _, milestone in Config.JackpotMilestones do
+		if lastJackpot < milestone and value >= milestone then
+			Hud.banner(string.format("JACKPOT reached %s coins!", Format.number(milestone)), THEME.Gold)
+			Effects.play("Fever", 0.8)
+		end
+	end
+	lastJackpot = value
+	jackpotCounter.set(value)
 	jackpotScale.Scale = 1.1
 	TweenService:Create(jackpotScale, TweenInfo.new(0.35, Enum.EasingStyle.Back), { Scale = 1 }):Play()
 end
@@ -556,6 +568,9 @@ switchTrack.Activated:Connect(function()
 		goldSelected = not goldSelected
 	end
 	refreshGoldToggle()
+	if refreshCountButtonsRef then
+		refreshCountButtonsRef()
+	end
 end)
 
 function Hud.isGoldSelected(): boolean
@@ -604,8 +619,136 @@ mainButton.Activated:Connect(function()
 	end
 end)
 
+-- 自分のコインの追跡（沈んでいる間だけ、画面の右に「あと何 m・何秒」）
+local trackerPanel = panel({
+	AnchorPoint = Vector2.new(1, 0.5),
+	Position = UDim2.new(1, -16, 0.45, 0),
+	Size = UDim2.fromOffset(230, 60),
+	Visible = false,
+	Parent = root,
+})
+label({
+	Position = UDim2.fromOffset(12, 6),
+	Size = UDim2.new(1, -24, 0, 22),
+	Text = "YOUR COINS",
+	TextColor3 = THEME.Gold,
+	Parent = trackerPanel,
+})
+local trackerRows: { TextLabel } = {}
+for i = 1, Config.CoinTrackerMax do
+	trackerRows[i] = label({
+		Position = UDim2.fromOffset(14, 30 + (i - 1) * 26),
+		Size = UDim2.new(1, -28, 0, 22),
+		Text = "",
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Visible = false,
+		Parent = trackerPanel,
+	})
+end
+
+function Hud.setCoinTracker(list: { { height: number, eta: number } })
+	local n = math.min(#list, Config.CoinTrackerMax)
+	trackerPanel.Visible = n > 0
+	trackerPanel.Size = UDim2.fromOffset(230, 40 + n * 26)
+	for i, row in trackerRows do
+		local item = list[i]
+		if item and i <= n then
+			row.Visible = true
+			row.Text = string.format(
+				"💰 %dm  ↓  %.1fs",
+				math.floor(item.height * Config.MetersPerStud + 0.5),
+				math.max(0, item.eta)
+			)
+		else
+			row.Visible = false
+		end
+	end
+end
+
+-- 一度に投げる枚数（デッキにいるときだけ表示）
+local throwCount = Config.ThrowCounts[1]
+local countPanel = panel({
+	AnchorPoint = Vector2.new(1, 1),
+	Position = UDim2.new(1, -16, 1, -20),
+	Size = UDim2.fromOffset(260, 150),
+	Visible = false,
+	Parent = root,
+})
+-- 今日の投入回数と、次に使う投下コイン
+local throwsLabel = label({
+	Position = UDim2.fromOffset(12, 92),
+	Size = UDim2.new(1, -24, 0, 22),
+	Text = "",
+	Parent = countPanel,
+})
+local costLabel = label({
+	Position = UDim2.fromOffset(12, 116),
+	Size = UDim2.new(1, -24, 0, 22),
+	Text = "",
+	TextColor3 = THEME.SubText,
+	Parent = countPanel,
+})
+label({
+	Position = UDim2.fromOffset(12, 6),
+	Size = UDim2.new(1, -24, 0, 24),
+	Text = "COINS PER DROP",
+	TextColor3 = THEME.SubText,
+	Parent = countPanel,
+})
+local countRow = new("Frame", {
+	Position = UDim2.fromOffset(12, 36),
+	Size = UDim2.new(1, -24, 0, 50),
+	BackgroundTransparency = 1,
+	Parent = countPanel,
+})
+new("UIListLayout", {
+	FillDirection = Enum.FillDirection.Horizontal,
+	Padding = UDim.new(0, 8),
+	Parent = countRow,
+})
+local countButtons: { [number]: TextButton } = {}
+local function refreshCountButtons()
+	for n, b in countButtons do
+		setButtonColor(b, if n == throwCount then THEME.Gold else THEME.Grey)
+	end
+	local used = if snap then snap.throwsToday or 0 else 0
+	local over = used >= Config.DailyThrows
+	throwsLabel.Text = string.format("Drops today: %d / %d", used, Config.DailyThrows)
+	throwsLabel.TextColor3 = if over then THEME.Red else THEME.Text
+	if goldSelected then
+		costLabel.Text = "Uses 1 Giant Gold Coin"
+		costLabel.TextColor3 = THEME.Gold
+	else
+		local cost = Economy.throwCost(throwCount, used)
+		costLabel.Text = if over
+			then string.format("x%d COST! Uses %d Drop Coins", Config.OverLimitCostMult, cost)
+			else string.format("Uses %d Drop Coin%s", cost, if cost == 1 then "" else "s")
+		costLabel.TextColor3 = if over then THEME.Red else THEME.SubText
+	end
+end
+for _, n in Config.ThrowCounts do
+	local b = button({
+		Size = UDim2.new(1 / #Config.ThrowCounts, -6, 1, 0),
+		Text = "x" .. n,
+		Parent = countRow,
+	}, THEME.Grey)
+	b.Activated:Connect(function()
+		Effects.play("Click")
+		throwCount = n
+		refreshCountButtons()
+	end)
+	countButtons[n] = b
+end
+refreshCountButtons()
+refreshCountButtonsRef = refreshCountButtons
+
+function Hud.getThrowCount(): number
+	return throwCount
+end
+
 function Hud.setMode(newMode: string)
 	mode = newMode
+	countPanel.Visible = newMode == "deck"
 	if newMode == "deck" then
 		hintLabel.Text = "👆 Click / tap the water to drop a coin!"
 		mainButton.Text = "▼ GO DOWN"
@@ -714,8 +857,8 @@ end
 -- 左のメニュー（絵文字アイコン付きの四角いボタン）
 local menu = new("Frame", {
 	AnchorPoint = Vector2.new(0, 0.5),
-	Position = UDim2.new(0, 14, 0.58, 0),
-	Size = UDim2.fromOffset(180, 300),
+	Position = UDim2.new(0, 14, 0.62, 0),
+	Size = UDim2.fromOffset(180, 390),
 	BackgroundTransparency = 1,
 	Parent = root,
 })
@@ -758,6 +901,8 @@ end
 local dailyBadge = menuButton("📅", "DAILY", THEME.Gold, "Daily")
 local giftBadge = menuButton("🎁", "GIFTS", THEME.Green, "Gifts")
 local rebirthBadge = menuButton("🔄", "REBIRTH", THEME.Purple, "Rebirth")
+local missionBadge = menuButton("📋", "MISSIONS", THEME.Teal, "Missions")
+menuButton("📖", "BOOK", THEME.Cyan, "Book")
 menuButton("🐠", "SHOP", THEME.Pink, "Shop")
 menuButton("🛒", "STORE", THEME.Blue, "Store")
 
@@ -939,6 +1084,173 @@ rebirthButton.Activated:Connect(function()
 	end
 end)
 
+-- ----- 毎日のミッション -----
+
+local missionPanel = makePanel("Missions", "📋", "DAILY MISSIONS", Vector2.new(560, 380), THEME.Teal)
+type MissionRow = { text: TextLabel, fill: Frame, count: TextLabel, button: TextButton, id: string? }
+local missionRows: { MissionRow } = {}
+for i = 1, Config.MissionsPerDay do
+	local row = rowFrame(missionPanel, {
+		Position = UDim2.fromOffset(20, 72 + (i - 1) * 88),
+		Size = UDim2.new(1, -40, 0, 78),
+	})
+	local text = label({
+		Position = UDim2.fromOffset(14, 8),
+		Size = UDim2.new(1, -190, 0, 30),
+		Text = "",
+		TextXAlignment = Enum.TextXAlignment.Left,
+		ZIndex = 12,
+		Parent = row,
+	})
+	local back = new("Frame", {
+		Position = UDim2.fromOffset(14, 46),
+		Size = UDim2.new(1, -190, 0, 20),
+		BackgroundColor3 = Color3.fromRGB(5, 15, 35),
+		ZIndex = 12,
+		Parent = row,
+	})
+	new("UICorner", { CornerRadius = UDim.new(1, 0), Parent = back })
+	local fill = new("Frame", {
+		Size = UDim2.fromScale(0, 1),
+		BackgroundColor3 = THEME.Teal,
+		ZIndex = 13,
+		Parent = back,
+	})
+	new("UICorner", { CornerRadius = UDim.new(1, 0), Parent = fill })
+	local count = label({ Size = UDim2.fromScale(1, 1), Text = "", ZIndex = 14, Parent = back })
+	local b = button({
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -10, 0.5, 0),
+		Size = UDim2.fromOffset(150, 52),
+		Text = "",
+		ZIndex = 12,
+		Parent = row,
+	}, THEME.Grey)
+	local entry: MissionRow = { text = text, fill = fill, count = count, button = b, id = nil }
+	b.Activated:Connect(function()
+		if entry.id then
+			act("claimMission", entry.id)
+		end
+	end)
+	missionRows[i] = entry
+end
+label({
+	AnchorPoint = Vector2.new(0.5, 1),
+	Position = UDim2.new(0.5, 0, 1, -12),
+	Size = UDim2.new(1, -40, 0, 24),
+	Text = "New missions every day!",
+	TextColor3 = THEME.SubText,
+	ZIndex = 11,
+	Parent = missionPanel,
+})
+
+local function refreshMissions()
+	if not snap or not snap.missions then
+		return
+	end
+	local anyReady = false
+	for i, row in missionRows do
+		local m = snap.missions[i]
+		row.id = if m then m.id else nil
+		row.text.Parent.Visible = m ~= nil
+		if m then
+			row.text.Text = m.text
+			row.fill.Size = UDim2.fromScale(m.progress / m.goal, 1)
+			row.count.Text = string.format("%d / %d", m.progress, m.goal)
+			if m.claimed then
+				row.button.Text = "✓ DONE"
+				setButtonColor(row.button, THEME.Grey)
+			elseif m.progress >= m.goal then
+				row.button.Text = "🎫 +" .. m.reward
+				setButtonColor(row.button, THEME.Green)
+				anyReady = true
+			else
+				row.button.Text = "🎫 +" .. m.reward
+				setButtonColor(row.button, THEME.Grey)
+			end
+		end
+	end
+	missionBadge.Visible = anyReady
+end
+
+-- ----- 魚の図鑑 -----
+
+local bookPanel = makePanel("Book", "📖", "FISH BOOK", Vector2.new(640, 420), THEME.Cyan)
+local bookGrid = new("Frame", {
+	Position = UDim2.fromOffset(20, 72),
+	Size = UDim2.new(1, -40, 0, 250),
+	BackgroundTransparency = 1,
+	ZIndex = 11,
+	Parent = bookPanel,
+})
+new("UIGridLayout", {
+	CellSize = UDim2.fromOffset(110, 150),
+	CellPadding = UDim2.fromOffset(10, 10),
+	SortOrder = Enum.SortOrder.LayoutOrder,
+	Parent = bookGrid,
+})
+local bookProgress = label({
+	Position = UDim2.fromOffset(20, 336),
+	Size = UDim2.new(1, -40, 0, 30),
+	Text = "",
+	ZIndex = 11,
+	Parent = bookPanel,
+})
+label({
+	Position = UDim2.fromOffset(20, 368),
+	Size = UDim2.new(1, -40, 0, 24),
+	Text = "Release every kind of fish to get the \"Aquarium Collector\" title!",
+	TextColor3 = THEME.SubText,
+	ZIndex = 11,
+	Parent = bookPanel,
+})
+type BookCard = { icon: Frame, name: TextLabel, count: TextLabel }
+local bookCards: { [string]: BookCard } = {}
+local BOOK_ICON = { tetra = "🐟", clown = "🐠", angel = "🐠", koi = "🐟", manta = "🐋" }
+for i, key in Config.FishOrder do
+	local def = Config.Fish[key]
+	local card = new("Frame", { LayoutOrder = i, ZIndex = 12, Parent = bookGrid })
+	decorate(card, Color3.fromRGB(25, 70, 125), Color3.fromRGB(10, 28, 60), def.body, 14)
+	local icon = iconCircle(card, 60, def.body, BOOK_ICON[key] or "🐟", UDim2.new(0.5, 0, 0, 10), Vector2.new(0.5, 0))
+	local name = label({
+		Position = UDim2.fromOffset(6, 78),
+		Size = UDim2.new(1, -12, 0, 30),
+		Text = "???",
+		TextWrapped = true,
+		ZIndex = 13,
+		Parent = card,
+	})
+	local count = label({
+		Position = UDim2.fromOffset(6, 112),
+		Size = UDim2.new(1, -12, 0, 24),
+		Text = "",
+		TextColor3 = THEME.SubText,
+		ZIndex = 13,
+		Parent = card,
+	})
+	bookCards[key] = { icon = icon, name = name, count = count }
+end
+
+local function refreshBook()
+	local book = if snap and snap.fishBook then snap.fishBook else {}
+	local found = 0
+	for key, card in bookCards do
+		local n = book[key] or 0
+		local def = Config.Fish[key]
+		if n > 0 then
+			found += 1
+			card.name.Text = def.name
+			card.count.Text = "Released x" .. n
+			card.icon.BackgroundTransparency = 0
+		else
+			card.name.Text = "???"
+			card.count.Text = "Not found yet"
+			card.icon.BackgroundTransparency = 0.7
+		end
+	end
+	bookProgress.Text = string.format("Collected %d / %d kinds", found, #Config.FishOrder)
+end
+
 -- ----- 景品交換ショップ -----
 
 local shopPanel = makePanel("Shop", "🐠", "PRIZE EXCHANGE", Vector2.new(760, 520), THEME.Pink)
@@ -1090,8 +1402,11 @@ renderShop = function()
 		local cos = if snap then snap.cosmetics else { owned = {}, aura = "", trail = "", title = "" }
 		local order = 0
 		local keys = table.clone(Config.CosmeticOrder)
-		if cos.owned[Config.RainbowTitle] then
-			table.insert(keys, Config.RainbowTitle)
+		-- ショップで買えない限定称号は、持っているときだけ並べる
+		for key, def in Config.Cosmetics do
+			if def.price == 0 and cos.owned[key] then
+				table.insert(keys, key)
+			end
 		end
 		for _, key in keys do
 			local def = Config.Cosmetics[key]
@@ -1288,6 +1603,7 @@ function Hud.applySync(newSnap: any)
 	prizeCounter.set(snap.prize)
 	shopPrize.Text = "💎 " .. Format.number(snap.prize)
 	refreshGoldToggle()
+	refreshCountButtons()
 
 	-- 転生
 	local need = snap.rebirthNeed
@@ -1316,6 +1632,8 @@ function Hud.applySync(newSnap: any)
 	if openName == "Shop" or prevPrize ~= snap.prize then
 		renderShop()
 	end
+	refreshMissions()
+	refreshBook()
 	refreshTimers()
 end
 

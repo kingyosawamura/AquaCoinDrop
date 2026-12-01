@@ -252,6 +252,36 @@ function Effects.stream(position: Vector3, direction: Vector3, color: Color3, co
 	Debris:AddItem(anchor, 2)
 end
 
+-- キラン: パーツの上に星（✦）が一瞬ふくらんで回りながら消える
+function Effects.glint(adornee: BasePart, studs: number, color: Color3, seconds: number)
+	local gui = Instance.new("BillboardGui")
+	gui.Adornee = adornee
+	gui.Size = UDim2.fromScale(0, 0)
+	gui.LightInfluence = 0
+	gui.AlwaysOnTop = false
+	gui.MaxDistance = 600
+	local l = Instance.new("TextLabel")
+	l.Size = UDim2.fromScale(1, 1)
+	l.BackgroundTransparency = 1
+	l.Font = Enum.Font.GothamBlack
+	l.TextScaled = true
+	l.Text = "✦"
+	l.TextColor3 = color
+	l.TextStrokeTransparency = 1
+	l.Parent = gui
+	gui.Parent = adornee
+	local half = TweenInfo.new(seconds / 2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+	local grow = TweenService:Create(gui, half, { Size = UDim2.fromScale(studs, studs) })
+	TweenService:Create(l, TweenInfo.new(seconds), { Rotation = 90 }):Play()
+	grow.Completed:Once(function()
+		TweenService:Create(gui, TweenInfo.new(seconds / 2, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+			Size = UDim2.fromScale(0, 0),
+		}):Play()
+	end)
+	grow:Play()
+	Debris:AddItem(gui, seconds + 0.1)
+end
+
 -- 空中に浮かんで消える文字（「CURRENT!」「x2!」など）
 function Effects.floatText(position: Vector3, text: string, color: Color3, seconds: number)
 	local anchor = Instance.new("Part")

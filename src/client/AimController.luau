@@ -79,6 +79,18 @@ beam.Transparency = NumberSequence.new(0.2, 0.9)
 beam.Enabled = false
 beam.Parent = marker
 
+-- まとめて投げるときの、2 枚目以降が入るあたりの小さな印
+local extraMarkers: { Part } = {}
+for i = 1, 4 do
+	extraMarkers[i] = visual({
+		Name = "AimExtra",
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(0.3, 1.6, 1.6),
+		Color = Color3.fromRGB(120, 255, 200),
+		Transparency = 1,
+	})
+end
+
 -- 予測線の点
 local dots: { Part } = {}
 for i = 1, GUIDE_DOTS do
@@ -108,6 +120,9 @@ end
 local function hideMarker()
 	marker.Transparency = 1
 	markerInner.Transparency = 1
+	for _, m in extraMarkers do
+		m.Transparency = 1
+	end
 	beam.Enabled = false
 	hideGuide()
 end
@@ -138,7 +153,12 @@ local function throwAt(point: Vector3)
 	throwing = true
 	lastThrowClock = os.clock()
 	task.spawn(function()
-		local ok, msg = ActionFunction:InvokeServer("throw", point.X, point.Z, Hud.isGoldSelected())
+		local ok, msg = ActionFunction:InvokeServer(
+			"throw",
+			point.X,
+			point.Z,
+			{ gold = Hud.isGoldSelected(), count = Hud.getThrowCount() }
+		)
 		throwing = false
 		if ok then
 			Effects.play("Throw")
@@ -253,6 +273,17 @@ RunService.RenderStepped:Connect(function()
 	marker.Transparency = 0.3
 	markerInner.CFrame = CFrame.new(point + Vector3.new(0, 0.3, 0)) * FLAT
 	markerInner.Transparency = 0
+	local n = if Hud.isGoldSelected() then 1 else Hud.getThrowCount()
+	for i, m in extraMarkers do
+		if i <= n - 1 then
+			local angle = (i - 1) / (n - 1) * math.pi * 2 + os.clock() * 0.8
+			local offset = Vector3.new(math.cos(angle), 0, math.sin(angle)) * Config.MultiSpread
+			m.CFrame = CFrame.new(point + offset + Vector3.new(0, 0.25, 0)) * FLAT
+			m.Transparency = 0.35
+		else
+			m.Transparency = 1
+		end
+	end
 	updateGuide(point)
 end)
 

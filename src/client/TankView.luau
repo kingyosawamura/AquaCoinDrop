@@ -15,6 +15,7 @@ local Effects = require(script.Parent.Effects)
 local player = Players.LocalPlayer
 local State = ReplicatedStorage:WaitForChild("State")
 local FeverValue = State:WaitForChild("FeverUntil") :: NumberValue
+local JackpotValue = State:WaitForChild("Jackpot") :: IntValue
 
 local TankView = {}
 
@@ -89,8 +90,7 @@ for i, p in Config.Plates do
 	light.Brightness = 2
 	light.Color = p.color
 	light.Parent = rim
-	local text = if p.mult > 1 then string.upper(p.kind) .. " x" .. p.mult else "SILVER"
-	local gui = label(rim, text, p.color, 3, 150)
+	local gui = label(rim, p.label, p.color, 3, if p.takeAll then 170 else 110)
 	table.insert(plates, { disc = disc, rim = rim, light = light, gui = gui })
 end
 
@@ -144,6 +144,7 @@ type CoinTrackView = {
 	part: Part?,
 	landed: boolean,
 	nextEvent: number,
+	nextGlint: number,
 }
 
 type CoinView = {
@@ -154,6 +155,7 @@ type CoinView = {
 }
 
 local coins: { [number]: CoinView } = {}
+local GLINT = Config.Glint
 
 local function makeCoinPart(payload: any): Part
 	local scale = if payload.big then Config.Coin.BigScale else 1
@@ -181,7 +183,10 @@ local function makeCoinPart(payload: any): Part
 	trail.Color = ColorSequence.new(coin.Color, Color3.fromRGB(200, 240, 255))
 	trail.Parent = coin
 	local mine = payload.ownerId == player.UserId
-	label(coin, if mine then "YOU" else payload.owner, if mine then Color3.fromRGB(120, 255, 160) else Color3.new(1, 1, 1), d * 0.5 + 1.5, 140)
+	-- 来場者 NPC のコインには名前を出さない
+	if not payload.npc then
+		label(coin, if mine then "YOU" else payload.owner, if mine then Color3.fromRGB(120, 255, 160) else Color3.new(1, 1, 1), d * 0.5 + 1.5, 140)
+	end
 	return coin
 end
 
@@ -196,7 +201,13 @@ function TankView.addCoin(payload: any)
 		remaining = #payload.tracks,
 	}
 	for _, t in payload.tracks do
-		table.insert(view.tracks, { data = t, part = nil, landed = false, nextEvent = 1 })
+		table.insert(view.tracks, {
+			data = t,
+			part = nil,
+			landed = false,
+			nextEvent = 1,
+			nextGlint = os.clock() + GLINT.FallingMin + math.random() * (GLINT.FallingMax - GLINT.FallingMin),
+		})
 	end
 	coins[payload.id] = view
 end
@@ -204,6 +215,29 @@ end
 local FX = Config.GimmickFx
 local ringFlash: { [number]: number } = {} -- リング番号 → 光り始めた時刻
 local prismFlash: { [number]: number } = {}
+
+-- 自分のコインで、まだ沈んでいるものの「底までの高さ」と「着地までの秒数」
+function TankView.myCoins(): { { height: number, eta: number } }
+	local list = {}
+	local now = workspace:GetServerTimeNow()
+	for _, view in coins do
+		if view.mine then
+			local tt = now - view.payload.t0
+			for _, tv in view.tracks do
+				if not tv.landed then
+					local pos = TankSim.sample(tv.data, tt)
+					if pos then
+						table.insert(list, { height = pos.Y - TankSim.floorY(), eta = tv.data.land - tt })
+					end
+				end
+			end
+		end
+	end
+	table.sort(list, function(a, b)
+		return a.eta < b.eta
+	end)
+	return list
+end
 
 local function onEvent(view: CoinView, ev: any, pos: Vector3)
 	local now = workspace:GetServerTimeNow()
@@ -260,6 +294,11 @@ local function updateCoins(now: number)
 						* CFrame.Angles(0, tt * 1.4 + id, 0)
 						* CFrame.Angles(0.7 * math.sin(wob), 0, 0.5 * math.cos(wob * 0.8))
 						* FLAT
+					-- ときどきキランと光る
+					if os.clock() >= tv.nextGlint then
+						tv.nextGlint = os.clock() + GLINT.FallingMin + math.random() * (GLINT.FallingMax - GLINT.FallingMin)
+						Effects.glint(coinPart, coinPart.Size.Y * GLINT.SizeScale, GLINT.Color, GLINT.Seconds)
+					end
 					-- 途中の出来事（リング通過・分裂）
 					while tv.nextEvent <= #t.events and t.events[tv.nextEvent].t <= tt do
 						onEvent(view, t.events[tv.nextEvent], pos)
@@ -283,12 +322,43 @@ local function updateCoins(now: number)
 	end
 end
 
+-- 底に溜まっているコインも、ときどきどれか 1 枚がキランと光る
+task.spawn(function()
+	local worldFolder = workspace:WaitForChild("AquaWorld", 30)
+	local pile = worldFolder and worldFolder:WaitForChild("CoinPile", 30)
+	if not pile then
+		return
+	end
+	while true do
+		task.wait(GLINT.PileInterval)
+		local list = pile:GetChildren()
+		if #list > 0 then
+			local coin = list[math.random(1, #list)]
+			local cam = workspace.CurrentCamera
+			if coin:IsA("BasePart") and (coin.Position - cam.CFrame.Position).Magnitude < GLINT.PileMaxDistance then
+				Effects.glint(coin, coin.Size.Y * GLINT.SizeScale, GLINT.Color, GLINT.Seconds)
+			end
+		end
+	end
+end)
+
 -- ===== 毎フレーム =====
 
 local water: BasePart? = nil
+local tankLights: { PointLight } = {}
 task.spawn(function()
 	local worldFolder = workspace:WaitForChild("AquaWorld", 30)
 	water = worldFolder and worldFolder:WaitForChild("Water", 30) :: BasePart?
+	if worldFolder then
+		for _, d in worldFolder:GetChildren() do
+			if string.sub(d.Name, 1, 9) == "TankLight" then
+				local light = d:FindFirstChildOfClass("PointLight")
+				if light then
+					table.insert(tankLights, light)
+				end
+			end
+		end
+	end
 end)
 
 local feverWasOn = false
@@ -309,14 +379,11 @@ RunService.Heartbeat:Connect(function()
 		view.rim.Transparency = 1 - scale
 		view.light.Enabled = scale > 0
 		view.gui.Enabled = scale > 0
-		if p.kind == "rainbow" then
-			local c = Color3.fromHSV((clock * 0.4) % 1, 0.8, 1)
-			view.rim.Color = c
-			view.light.Color = c
-			local t = view.gui:FindFirstChild("Text") :: TextLabel?
-			if t then
-				t.TextColor3 = c
-			end
+		if p.takeAll then
+			-- 中央の皿は金色に脈打って目立たせる
+			local pulse = 0.5 + 0.5 * math.sin(clock * 4)
+			view.rim.Color = p.color:Lerp(Color3.new(1, 1, 1), pulse * 0.6)
+			view.light.Brightness = 2 + pulse * 3
 		end
 	end
 
@@ -364,7 +431,14 @@ RunService.Heartbeat:Connect(function()
 
 	updateCoins(now)
 
-	-- フィーバー（ゴールド皿）: 水槽が黄金に光る
+	-- JACKPOT が増えるほど、水が金色を帯びて明かりが強くなる
+	local glow = Config.JackpotGlow
+	local level = math.clamp((JackpotValue.Value - Config.Jackpot.Initial) / glow.Full, 0, 1)
+	for _, light in tankLights do
+		light.Brightness = Config.Tank.LightBrightness * (1 + glow.LightBoost * level)
+	end
+
+	-- フィーバー（中央の皿で総取り）: 水槽が黄金に光る
 	local w = water
 	if w then
 		local feverOn = now < FeverValue.Value
@@ -372,9 +446,11 @@ RunService.Heartbeat:Connect(function()
 			local pulse = 0.5 + 0.5 * math.sin(clock * 6)
 			w.Color = Config.Tank.WaterColor:Lerp(Config.Tank.FeverColor, 0.6 + 0.4 * pulse)
 			w.Transparency = Config.Tank.WaterTransparency - 0.1 * pulse
-		elseif feverWasOn then
-			w.Color = Config.Tank.WaterColor
-			w.Transparency = Config.Tank.WaterTransparency
+		else
+			w.Color = Config.Tank.WaterColor:Lerp(glow.Color, glow.WaterMix * level)
+			if feverWasOn then
+				w.Transparency = Config.Tank.WaterTransparency
+			end
 		end
 		feverWasOn = feverOn
 	end

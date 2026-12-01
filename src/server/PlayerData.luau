@@ -39,10 +39,16 @@ export type Data = {
 	totalPrize: number, -- 累計獲得した景品コイン
 	bestWin: number,
 	wins: number,
-	drops: number, -- 累計投下回数
+	drops: number, -- 累計投下枚数
+	throwDay: number, -- throwsToday を数えている日（UTC の日番号）
+	throwsToday: number, -- 今日の投入回数
 	dropsSinceRebirth: number,
 	rebirths: number,
 	fishReleased: number,
+	fishBook: { [string]: number }, -- 図鑑: 種類ごとの放流数
+	missionDay: number,
+	missionProgress: { [string]: number },
+	missionClaimed: { [string]: boolean },
 	cosmetics: Cosmetics,
 	-- デイリー
 	streak: number,
@@ -70,9 +76,15 @@ local DEFAULT: Data = {
 	bestWin = 0,
 	wins = 0,
 	drops = 0,
+	throwDay = -1,
+	throwsToday = 0,
 	dropsSinceRebirth = 0,
 	rebirths = 0,
 	fishReleased = 0,
+	fishBook = {},
+	missionDay = -1,
+	missionProgress = {},
+	missionClaimed = {},
 	cosmetics = { owned = {}, aura = "", trail = "", title = "" },
 	streak = 0,
 	lastDailyDay = -1,

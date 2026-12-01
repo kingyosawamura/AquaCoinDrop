@@ -9,6 +9,7 @@ local Config = require(ReplicatedStorage.Shared.Config)
 local PlayerData = require(script.Parent.PlayerData)
 local AquariumService = require(script.Parent.AquariumService)
 local Cosmetics = require(script.Parent.Cosmetics)
+local Missions = require(script.Parent.Missions)
 
 local ShopService = {}
 
@@ -58,9 +59,30 @@ function ShopService.buy(player: Player, category: any, key: any): (boolean, str
 			refund(player, def.price)
 			return false, "The tank is busy, try again"
 		end
+		local completed = false
 		PlayerData.update(player, function(d)
 			d.fishReleased += 1
+			local isNew = (d.fishBook[key] or 0) == 0
+			d.fishBook[key] = (d.fishBook[key] or 0) + 1
+			-- 図鑑: 全種類そろったら称号
+			if isNew and not d.cosmetics.owned[Config.CollectorTitle] then
+				local all = true
+				for _, species in Config.FishOrder do
+					if (d.fishBook[species] or 0) == 0 then
+						all = false
+					end
+				end
+				if all then
+					Cosmetics.grant(d, Config.CollectorTitle)
+					completed = true
+				end
+			end
 		end)
+		Missions.add(player, "fish", 1)
+		if completed then
+			Cosmetics.apply(player)
+			return true, "Fish Book complete! Title \"Aquarium Collector\" unlocked!"
+		end
 		return true, "Your " .. def.name .. " is swimming in the tank!"
 	elseif category == "ornament" then
 		local def = Config.Ornaments[key]

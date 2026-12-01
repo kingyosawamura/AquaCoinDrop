@@ -88,15 +88,11 @@ end
 
 function TankSim.platePos(i: number, t: number): Vector3
 	local p = Config.Plates[i]
-	local tt = t - EPOCH
-	return Vector3.new(
-		CENTER.X + p.ampX * math.sin(p.freqX * tt + p.phaseX),
-		FLOOR_Y + Config.PlateHover,
-		CENTER.Z + p.ampZ * math.sin(p.freqZ * tt + p.phaseZ)
-	)
+	local a = p.orbitSpeed * (t - EPOCH) + p.orbitPhase
+	return Vector3.new(CENTER.X + math.cos(a) * p.orbit, FLOOR_Y + Config.PlateHover, CENTER.Z + math.sin(a) * p.orbit)
 end
 
--- 位置 pos に半径 coinR のコインが着地したとき、どの皿に入ったか（複数なら倍率の高いほう）
+-- 位置 pos に半径 coinR のコインが着地したとき、どの皿に入ったか（重なっていたら総取りの皿を優先）
 function TankSim.plateAt(t: number, pos: Vector3, coinR: number): number?
 	local best: number? = nil
 	for i, p in Config.Plates do
@@ -104,10 +100,23 @@ function TankSim.plateAt(t: number, pos: Vector3, coinR: number): number?
 			local c = TankSim.platePos(i, t)
 			local dist = Vector2.new(pos.X - c.X, pos.Z - c.Z).Magnitude
 			if dist <= p.radius + coinR * COIN.HitFactor then
-				if best == nil or p.mult > Config.Plates[best].mult then
+				if best == nil or (p.takeAll and not Config.Plates[best].takeAll) then
 					best = i
 				end
 			end
+		end
+	end
+	return best
+end
+
+-- いちばん近い皿のふちまでの距離（入った判定の外側を測る。「SO CLOSE!」用）
+function TankSim.nearestPlateGap(t: number, pos: Vector3, coinR: number): number
+	local best = math.huge
+	for i, p in Config.Plates do
+		if TankSim.plateVisible(i, t) then
+			local c = TankSim.platePos(i, t)
+			local dist = Vector2.new(pos.X - c.X, pos.Z - c.Z).Magnitude
+			best = math.min(best, dist - (p.radius + coinR * COIN.HitFactor))
 		end
 	end
 	return best

@@ -27,6 +27,8 @@ export type World = {
 	deckArrive: CFrame,
 	jackpotLabel: TextLabel,
 	contributorList: Frame,
+	recentList: Frame,
+	bestList: Frame,
 }
 
 local TANK = Config.Tank
@@ -610,7 +612,7 @@ function WorldBuilder.build(): World
 	sub.Font = Enum.Font.FredokaOne
 	sub.TextScaled = true
 	sub.TextColor3 = Color3.fromRGB(200, 230, 255)
-	sub.Text = "coins sunk at the bottom - land on a plate to take them ALL!"
+	sub.Text = "coins at the bottom - land on the CENTER plate to take them ALL!"
 	sub.Parent = jackpotBody
 
 	local _, contributorBody = board(
@@ -624,6 +626,17 @@ function WorldBuilder.build(): World
 	local layout = Instance.new("UIListLayout")
 	layout.SortOrder = Enum.SortOrder.LayoutOrder
 	layout.Parent = contributorBody
+
+	-- 最近の当たり / いちばん大きく当てた人（中身は Leaderboards が書く）
+	local function listBoard(name: string, pos: Vector3, title: string, color: Color3): Frame
+		local _, body = board(folder, name, pos, spawnPos, title, color)
+		local list = Instance.new("UIListLayout")
+		list.SortOrder = Enum.SortOrder.LayoutOrder
+		list.Parent = body
+		return body
+	end
+	local recentBody = listBoard("RecentBoard", Config.Lobby.RecentBoard, "RECENT JACKPOTS", Color3.fromRGB(255, 150, 220))
+	local bestBody = listBoard("BestBoard", Config.Lobby.BestBoard, "BIGGEST WINS", Color3.fromRGB(255, 210, 60))
 
 	buildShop(folder)
 	buildDecor(folder)
@@ -643,6 +656,8 @@ function WorldBuilder.build(): World
 		deckArrive = arrive,
 		jackpotLabel = jackpotLabel,
 		contributorList = contributorBody,
+		recentList = recentBody,
+		bestList = bestBody,
 	}
 end
 

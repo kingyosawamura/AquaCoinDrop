@@ -128,57 +128,122 @@ local function notify(player: Player, text: string)
 	NotifyEvent:FireClient(player, text)
 end
 
+-- 当たり・リング通過などを、ミッションやランキングに知らせるためのしくみ
+type WinInfo = { player: Player, amount: number, plate: any, taken: number }
+local winCallbacks: { (WinInfo) -> () } = {}
+local eventCallbacks: { (Player, string, number) -> () } = {}
+
+function CoinService.onWin(cb: (WinInfo) -> ())
+	table.insert(winCallbacks, cb)
+end
+
+-- kind: "drops"（投げた枚数）/ "ring" / "split"
+function CoinService.onCoinEvent(cb: (Player, string, number) -> ())
+	table.insert(eventCallbacks, cb)
+end
+
+local function fireEvent(player: Player, kind: string, n: number)
+	for _, cb in eventCallbacks do
+		task.spawn(cb, player, kind, n)
+	end
+end
+
+local function fireWin(info: WinInfo)
+	for _, cb in winCallbacks do
+		task.spawn(cb, info)
+	end
+end
+
 local function finishTrack(rec: CoinRecord, index: number)
 	local track = rec.tracks[index]
 	rec.pending -= 1
 	local owner = Players:GetPlayerByUserId(rec.ownerId)
+	local canWin = owner ~= nil and PlayerData.isLoaded(owner)
+
+	-- リング通過・分裂の回数（ミッション用）
+	if owner then
+		for _, ev in track.events do
+			fireEvent(owner, ev.kind, 1)
+		end
+	end
 
 	local plateIndex = track.plate
-	-- 1 回の投下で総取りは 1 回まで（分裂したもう 1 枚は通常のハズレ扱い）
-	if plateIndex and owner and PlayerData.isLoaded(owner) and not rec.won then
+	local plate = if plateIndex then Config.Plates[plateIndex] else nil
+
+	if plate and canWin and plate.takeAll and not rec.won then
+		-- 中央の皿: 底のコインを全部回収（1 回の投下で総取りは 1 回まで）
+		local player = owner :: Player
 		rec.won = true
-		local plate = Config.Plates[plateIndex]
 		local taken = pool
-		local amount = Economy.payout(taken, plate.mult, rec.big)
-		local data = PlayerData.get(owner) :: PlayerData.Data
+		local amount = Economy.payout(taken, plate, rec.big)
 		local newTitle = false
-		PlayerData.update(owner, function(d)
+		PlayerData.update(player, function(d)
 			d.prize += amount
 			d.totalPrize += amount
 			d.wins += 1
 			d.bestWin = math.max(d.bestWin, amount)
-			if plate.kind == "rainbow" and not d.cosmetics.owned[Config.RainbowTitle] then
-				Cosmetics.grant(d, Config.RainbowTitle)
+			if not d.cosmetics.owned[Config.JackpotTitle] then
+				Cosmetics.grant(d, Config.JackpotTitle)
 				newTitle = true
 			end
 		end)
 		if newTitle then
-			Cosmetics.apply(owner)
+			Cosmetics.apply(player)
 		end
-		if plate.kind == "gold" then
-			FeverValue.Value = workspace:GetServerTimeNow() + TANK.FeverSeconds
-		end
+		FeverValue.Value = workspace:GetServerTimeNow() + TANK.FeverSeconds
 		JackpotEvent:FireAllClients({
 			ownerId = rec.ownerId,
 			owner = rec.owner,
 			kind = plate.kind,
-			mult = plate.mult * (if rec.big then JACKPOT.BigRewardMult else 1),
+			takeAll = true,
+			mult = if rec.big then JACKPOT.BigRewardMult else 1,
 			taken = taken,
 			amount = amount,
 			pos = track.landPos,
 			newTitle = newTitle,
 		})
-		print(string.format("[Jackpot] %s hit %s plate: %d x -> %d (total %d)", rec.owner, plate.kind, taken, amount, data.prize))
+		print(string.format("[Jackpot] %s took the jackpot: %d -> %d", rec.owner, taken, amount))
+		fireWin({ player = player, amount = amount, plate = plate, taken = taken })
 		setPool(JACKPOT.Initial)
 		rebuildPile()
+	elseif plate and canWin and not plate.takeAll then
+		-- まわりの皿: 決まった枚数（底のコインはそのまま）
+		local player = owner :: Player
+		local amount = Economy.payout(pool, plate, rec.big)
+		PlayerData.update(player, function(d)
+			d.prize += amount
+			d.totalPrize += amount
+			d.bestWin = math.max(d.bestWin, amount)
+		end)
+		JackpotEvent:FireAllClients({
+			ownerId = rec.ownerId,
+			owner = rec.owner,
+			kind = plate.kind,
+			takeAll = false,
+			mult = if rec.big then JACKPOT.BigRewardMult else 1,
+			taken = plate.fixed,
+			amount = amount,
+			pos = track.landPos,
+			newTitle = false,
+		})
+		fireWin({ player = player, amount = amount, plate = plate, taken = plate.fixed })
 	else
+		-- ハズレ: 底に積み上がって JACKPOT が増える
 		local add = if rec.big then JACKPOT.BigMissAdd else JACKPOT.MissAdd
 		setPool(pool + add)
 		addPileCoin(track.landPos)
 		for _ = 2, add do
 			addPileCoin(track.landPos + Vector3.new(rng:NextNumber() * 4 - 2, 0, rng:NextNumber() * 4 - 2))
 		end
-		CoinLanded:FireAllClients({ id = rec.id, index = index, ownerId = rec.ownerId, pos = track.landPos, add = add })
+		local gap = TankSim.nearestPlateGap(rec.t0 + track.land, track.landPos, TankSim.coinRadius(rec.big))
+		CoinLanded:FireAllClients({
+			id = rec.id,
+			index = index,
+			ownerId = rec.ownerId,
+			pos = track.landPos,
+			add = add,
+			nearMiss = gap <= Config.NearMissMargin,
+		})
 	end
 
 	if rec.pending <= 0 then
@@ -223,7 +288,52 @@ function CoinService.warpToViewing(player: Player, x: number, z: number)
 	char:PivotTo(CFrame.lookAt(pos, Vector3.new(CENTER.X, pos.Y, CENTER.Z)))
 end
 
-function CoinService.throw(player: Player, x: any, z: any, useGold: any): (boolean, string?)
+-- 1 枚分の軌道を計算して全員に配信し、着地の時刻に判定を予約する
+local function launch(player: Player, x: number, z: number, big: boolean, seed: number, t0: number)
+	local spec: TankSim.Spec = { seed = seed, x = x, z = z, t0 = t0, big = big }
+	local tracks = TankSim.simulate(spec)
+	nextId += 1
+	local rec: CoinRecord = {
+		id = nextId,
+		ownerId = player.UserId,
+		owner = player.Name,
+		t0 = t0,
+		big = big,
+		tracks = tracks,
+		pending = #tracks,
+		won = false,
+	}
+	active[rec.id] = rec
+	activeCount[player] = (activeCount[player] or 0) + 1
+	CoinLaunched:FireAllClients(CoinService.payload(rec))
+	local wait = t0 - workspace:GetServerTimeNow()
+	for i, track in tracks do
+		task.delay(math.max(0, wait) + track.land, finishTrack, rec, i)
+	end
+end
+
+-- 来場者 NPC が投げる見た目だけのコイン（判定しない・JACKPOT に関わらない）
+function CoinService.npcThrow(x: number, z: number)
+	local t0 = workspace:GetServerTimeNow()
+	local spec: TankSim.Spec = { seed = newSeed(), x = x, z = z, t0 = t0, big = false }
+	nextId += 1
+	local rec: CoinRecord = {
+		id = nextId,
+		ownerId = 0,
+		owner = "",
+		t0 = t0,
+		big = false,
+		tracks = TankSim.simulate(spec),
+		pending = 0,
+		won = false,
+	}
+	local payload = CoinService.payload(rec)
+	payload.npc = true
+	CoinLaunched:FireAllClients(payload)
+end
+
+-- count: 一度に投げる枚数（Config.ThrowCounts のどれか）。超巨大ゴールドコインは 1 枚ずつ
+function CoinService.throw(player: Player, x: any, z: any, useGold: any, count: any): (boolean, string?)
 	if not isNumber(x) or not isNumber(z) then
 		return false, "Invalid aim"
 	end
@@ -238,14 +348,22 @@ function CoinService.throw(player: Player, x: any, z: any, useGold: any): (boole
 	if now - (lastThrow[player] or 0) < Config.ThrowCooldown then
 		return false, nil
 	end
-	if (activeCount[player] or 0) >= Config.MaxActiveCoinsPerPlayer then
+	local big = useGold == true
+	local n = if not big and type(count) == "number" and table.find(Config.ThrowCounts, count) then count else 1
+	if (activeCount[player] or 0) + n > Config.MaxActiveCoinsPerPlayer then
 		return false, "Wait for your coins to land!"
 	end
-	local big = useGold == true
+	-- 今日の投入回数（日付が変わっていたら 0 から）
+	local today = Economy.dayNumber(os.time())
+	local throwsToday = if data.throwDay == today then data.throwsToday else 0
+	local cost = Economy.throwCost(n, throwsToday)
 	if big and data.goldCoins <= 0 then
 		return false, "No Giant Gold Coins left"
-	elseif not big and data.tokens <= 0 then
-		return false, "Out of Drop Coins! Claim rewards or get more in the store"
+	elseif not big and data.tokens < cost then
+		if data.tokens <= 0 then
+			return false, "Out of Drop Coins! Claim rewards or get more in the store"
+		end
+		return false, string.format("This drop costs %d Drop Coins (you have %d)", cost, data.tokens)
 	end
 	lastThrow[player] = now
 
@@ -253,46 +371,33 @@ function CoinService.throw(player: Player, x: any, z: any, useGold: any): (boole
 		if big then
 			d.goldCoins -= 1
 		else
-			d.tokens -= 1
+			d.tokens -= cost
 		end
-		d.drops += 1
-		d.dropsSinceRebirth += 1
+		d.throwDay = today
+		d.throwsToday = throwsToday + 1
+		d.drops += n
+		d.dropsSinceRebirth += n
 	end)
+	fireEvent(player, "drops", n)
 
-	-- 照準ガイド持ちは、予告していた種を使う（予測線どおりに落ちる）
-	local seed = CoinService.aimSeed(player)
-	if seed then
+	-- 照準ガイド持ちは、1 枚目に予告していた種を使う（予測線どおりに落ちる）
+	local guided = CoinService.aimSeed(player)
+	if guided then
 		aimSeeds[player] = newSeed()
 		PlayerData.update(player, function() end) -- 新しい種をクライアントへ
-	else
-		seed = newSeed()
 	end
 
-	local spec: TankSim.Spec = {
-		seed = seed :: number,
-		x = x,
-		z = z,
-		t0 = workspace:GetServerTimeNow(),
-		big = big,
-	}
-	local tracks = TankSim.simulate(spec)
-	nextId += 1
-	local rec: CoinRecord = {
-		id = nextId,
-		ownerId = player.UserId,
-		owner = player.Name,
-		t0 = spec.t0,
-		big = big,
-		tracks = tracks,
-		pending = #tracks,
-		won = false,
-	}
-	active[rec.id] = rec
-	activeCount[player] = (activeCount[player] or 0) + 1
-
-	CoinLaunched:FireAllClients(CoinService.payload(rec))
-	for i, track in tracks do
-		task.delay(track.land, finishTrack, rec, i)
+	local t0 = workspace:GetServerTimeNow()
+	for i = 1, n do
+		local px, pz = x, z
+		if i > 1 then
+			-- 2 枚目からは照準のまわりに散らばる
+			local angle = (i - 2) / (n - 1) * math.pi * 2 + rng:NextNumber() * 0.5
+			px += math.cos(angle) * Config.MultiSpread
+			pz += math.sin(angle) * Config.MultiSpread
+		end
+		local seed = if i == 1 and guided then guided else newSeed()
+		launch(player, px, pz, big, seed, t0 + (i - 1) * Config.MultiStagger)
 	end
 
 	task.delay(Config.WarpDelay, function()
@@ -316,7 +421,9 @@ function CoinService.payload(rec: CoinRecord)
 			events = t.events,
 		})
 	end
-	return { id = rec.id, ownerId = rec.ownerId, owner = rec.owner, t0 = rec.t0, big = rec.big, tracks = tracks }
+	local result: { [string]: any } =
+		{ id = rec.id, ownerId = rec.ownerId, owner = rec.owner, t0 = rec.t0, big = rec.big, tracks = tracks }
+	return result
 end
 
 -- あとから入ってきた人用: いま水中にあるコインの一覧

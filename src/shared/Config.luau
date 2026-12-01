@@ -5,6 +5,9 @@
 
 local Config = {}
 
+Config.MetersPerStud = 0.28 -- 画面に「何 m」と出すときの換算（Roblox 公式の目安）
+Config.CoinTrackerMax = 5 -- 画面右に並べる自分のコインの数
+
 -- ===== セーブ =====
 Config.DataStoreName = "AquaCoinDrop_Player_v1"
 Config.AquariumStoreName = "AquaCoinDrop_Aquarium_v1"
@@ -20,11 +23,21 @@ Config.MaxStoredReceipts = 60
 Config.AquariumPollInterval = 60 -- 他サーバーの放流を拾うための定期読み込み
 Config.ContributorRefreshInterval = 60
 Config.ContributorBoardSize = 15
+Config.BestWinStoreName = "AquaCoinDrop_BestWin_v1" -- OrderedDataStore（1 回で獲得した最大の景品コイン）
+Config.WinsTopic = "AquaCoinDrop_Wins" -- MessagingService（当たりを全サーバーに知らせる）
+Config.RecentBoardSize = 8
+Config.BestBoardSize = 10
+Config.BestRefreshInterval = 60
 
 -- ===== 操作 =====
 Config.ActionCooldown = 0.25
 Config.ThrowCooldown = 1.0
-Config.MaxActiveCoinsPerPlayer = 3
+Config.MaxActiveCoinsPerPlayer = 10
+Config.ThrowCounts = { 1, 3, 5 } -- 一度に投げられる枚数（デッキで選ぶ。最大 5 枚）
+Config.DailyThrows = 10 -- 1 日にふつうのコストで投入できる回数（まとめて投げても 1 回と数える）
+Config.OverLimitCostMult = 2 -- 11 回目からは、使う投下コインがこの倍数になる
+Config.MultiSpread = 3.5 -- まとめて投げたコインが照準のまわりに散らばる半径
+Config.MultiStagger = 0.12 -- まとめて投げたコインが 1 枚ずつ入る間隔（秒）
 Config.WarpDelay = 0.5 -- 投げてから地上へワープするまでの秒数
 Config.LobbyWalkSpeed = 20
 
@@ -80,6 +93,8 @@ Config.Lobby = {
 	ShopBooth = Vector3.new(-34, 0, 98),
 	JackpotBoard = Vector3.new(-78, 0, 48),
 	ContributorBoard = Vector3.new(78, 0, 48),
+	RecentBoard = Vector3.new(-104, 0, 0), -- 最近の当たり（全サーバー）
+	BestBoard = Vector3.new(104, 0, 0), -- いちばん大きく当てた人のランキング（全サーバー）
 	BoardSize = Vector2.new(44, 30),
 }
 
@@ -93,11 +108,11 @@ Config.Coin = {
 	SinkSpeedMax = 17,
 	FlutterAmount = 0.3, -- 沈む速さのゆらぎ
 	FlutterFreq = 1.7,
-	SwayAmpMin = 3, -- 左右ゆらゆら（math.sin）の振れ幅
-	SwayAmpMax = 7,
+	SwayAmpMin = 2, -- 左右ゆらゆら（math.sin）の振れ幅
+	SwayAmpMax = 5,
 	SwayFreqMin = 0.9,
 	SwayFreqMax = 1.6,
-	DriftMax = 2.5, -- ランダムな横流れ
+	DriftMax = 0.8, -- ランダムな横流れ（小さいほど狙ったところに落ちる）
 	WallMargin = 3,
 	SimStep = 1 / 30,
 	SampleEvery = 6, -- 6 ステップ（0.2 秒）ごとに位置を記録してクライアントへ送る
@@ -116,67 +131,59 @@ Config.Jackpot = {
 	BigRewardMult = 3, -- 超巨大コインで当てたときの倍率
 }
 
--- ===== 底の皿（底をゆっくり動く） =====
--- 位置 = 中心 + (ampX × sin(freqX × t + phaseX), ampZ × sin(freqZ × t + phaseZ))
+-- ===== 底の皿 =====
+-- 中央の皿（直径 = コイン 1.5 枚分）に入ると、底に溜まっている全コインを総取り。
+-- まわりの 3 枚（直径 = コイン 2 枚分）は中央のまわりをゆっくり回っていて、入ると +30 枚。
+-- 位置 = 水槽の中心 + 半径 orbit の円の上（角度 = orbitSpeed × 時刻 + orbitPhase）
 Config.Plates = {
 	{
-		kind = "silver",
-		radius = 5,
-		mult = 1,
-		color = Color3.fromRGB(220, 230, 240),
-		ampX = 22,
-		ampZ = 18,
-		freqX = 0.11,
-		freqZ = 0.17,
-		phaseX = 0,
-		phaseZ = 1.3,
+		kind = "center",
+		label = "JACKPOT",
+		takeAll = true, -- 底のコインを全部回収
+		radius = Config.Coin.Diameter * 1.5 / 2,
+		color = Color3.fromRGB(255, 205, 60),
+		orbit = 0,
+		orbitSpeed = 0,
+		orbitPhase = 0,
 	},
 	{
-		kind = "silver",
-		radius = 5,
-		mult = 1,
-		color = Color3.fromRGB(220, 230, 240),
-		ampX = 18,
-		ampZ = 22,
-		freqX = 0.15,
-		freqZ = 0.09,
-		phaseX = 2.6,
-		phaseZ = 4.0,
+		kind = "ring",
+		label = "+30",
+		fixed = 30, -- 決まった枚数をもらえる
+		radius = Config.Coin.Diameter,
+		color = Color3.fromRGB(120, 230, 255),
+		orbit = 13,
+		orbitSpeed = 0.12,
+		orbitPhase = 0,
 	},
 	{
-		kind = "gold",
-		radius = 3,
-		mult = 2,
-		color = Color3.fromRGB(255, 200, 40),
-		ampX = 24,
-		ampZ = 24,
-		freqX = 0.21,
-		freqZ = 0.13,
-		phaseX = 4.2,
-		phaseZ = 0.4,
+		kind = "ring",
+		label = "+30",
+		fixed = 30,
+		radius = Config.Coin.Diameter,
+		color = Color3.fromRGB(120, 230, 255),
+		orbit = 13,
+		orbitSpeed = 0.12,
+		orbitPhase = math.pi * 2 / 3,
 	},
 	{
-		kind = "rainbow",
-		radius = 1.5,
-		mult = 5,
-		color = Color3.fromRGB(255, 255, 255),
-		ampX = 20,
-		ampZ = 20,
-		freqX = 0.29,
-		freqZ = 0.23,
-		phaseX = 1.0,
-		phaseZ = 3.1,
-		-- 低確率出現: CycleSeconds ごとに抽選し、当たった回だけ VisibleSeconds 秒あらわれる
-		cycleSeconds = 75,
-		visibleSeconds = 25,
-		chance = 0.35,
+		kind = "ring",
+		label = "+30",
+		fixed = 30,
+		radius = Config.Coin.Diameter,
+		color = Color3.fromRGB(120, 230, 255),
+		orbit = 13,
+		orbitSpeed = 0.12,
+		orbitPhase = math.pi * 4 / 3,
 	},
 }
+Config.JackpotTitle = "jackpot_legend" -- 中央の皿で当てたときにもらえる限定称号
+Config.NearMissMargin = 3 -- 皿のふちからこの距離以内に落ちたら「SO CLOSE!」
+
 -- 2 つの面が同じ高さで重なると、描画がちらつく（Z ファイティング）。少しずらす量
 Config.SurfaceGap = 0.06
 Config.PlateHover = 0.8 -- 皿が底からどれだけ浮いているか
 Config.TopBlockerHeight = 60 -- 水槽の真上に入れないようにする見えない壁の高さ
-Config.RainbowTitle = "rainbow_legend"
 
 -- ===== 水中ギミック =====
 -- 水流リング: 円を描いて動き、くぐったコインを流れの向きに押し流す
@@ -218,6 +225,23 @@ Config.PlayTimeRewards = {
 	{ minutes = 30, tokens = 5 },
 	{ minutes = 60, tokens = 10 },
 }
+
+-- ===== 毎日のミッション（日付ごとに MissionsPerDay 個を選ぶ。全員同じ） =====
+Config.MissionsPerDay = 3
+Config.MissionOrder = { "drop5", "drop15", "ring3", "split1", "plate1", "fish1", "play10", "drop30" }
+Config.MissionDefs = {
+	drop5 = { id = "drop5", kind = "drops", goal = 5, reward = 3, text = "Drop 5 coins" },
+	drop15 = { id = "drop15", kind = "drops", goal = 15, reward = 6, text = "Drop 15 coins" },
+	drop30 = { id = "drop30", kind = "drops", goal = 30, reward = 10, text = "Drop 30 coins" },
+	ring3 = { id = "ring3", kind = "ring", goal = 3, reward = 4, text = "Send coins through rings 3 times" },
+	split1 = { id = "split1", kind = "split", goal = 1, reward = 4, text = "Split a coin with a prism" },
+	plate1 = { id = "plate1", kind = "plateWins", goal = 1, reward = 6, text = "Land a coin on any plate" },
+	fish1 = { id = "fish1", kind = "fish", goal = 1, reward = 5, text = "Release a fish into the tank" },
+	play10 = { id = "play10", kind = "minutes", goal = 10, reward = 3, text = "Play for 10 minutes" },
+}
+
+-- 魚の図鑑: 全種類を放流するともらえる称号
+Config.CollectorTitle = "title_collector"
 
 -- ===== 転生（累計の投下回数で転生 → 配布コインが永続 +20%） =====
 Config.RebirthDropsBase = 30 -- 必要投下回数 = 30 × (転生回数 + 1)
@@ -274,8 +298,67 @@ Config.Cosmetics = {
 	title_diver = { kind = "title", name = "Coin Diver", price = 300, color = Color3.fromRGB(120, 220, 255) },
 	title_master = { kind = "title", name = "Tank Master", price = 800, color = Color3.fromRGB(120, 255, 170) },
 	title_king = { kind = "title", name = "Jackpot King", price = 1500, color = Color3.fromRGB(255, 210, 60) },
-	-- レインボー皿で当てたときだけ手に入る限定称号（price = 0 はショップに出さない）
-	rainbow_legend = { kind = "title", name = "RAINBOW LEGEND", price = 0, color = Color3.fromRGB(255, 255, 255), rainbow = true },
+	-- 以下は price = 0: ショップでは買えない限定称号（手に入れたらショップの STYLE に出る）
+	jackpot_legend = { kind = "title", name = "JACKPOT LEGEND", price = 0, color = Color3.fromRGB(255, 255, 255), rainbow = true },
+	title_collector = { kind = "title", name = "Aquarium Collector", price = 0, color = Color3.fromRGB(120, 255, 230) },
+}
+
+-- JACKPOT が増えるほど水槽が金色に明るくなる（初期枚数 + Full で最大）
+Config.JackpotGlow = {
+	Full = 800,
+	Color = Color3.fromRGB(255, 225, 140),
+	WaterMix = 0.35, -- 水の色をどこまで金色に寄せるか
+	LightBoost = 1.5, -- 水槽の明かりの明るさを最大で (1 + これ) 倍
+}
+Config.JackpotMilestones = { 500, 1000, 2000, 5000 } -- この枚数を超えたらお知らせ
+
+-- 水中のコインのキラン（反射のきらめき）
+Config.Glint = {
+	FallingMin = 1.2, -- 沈んでいるコイン: この秒数の間でランダムに光る
+	FallingMax = 3.5,
+	PileInterval = 0.25, -- 底のコイン: この秒数ごとにどれか 1 枚が光る
+	PileMaxDistance = 380, -- カメラからこれより遠い底のコインは光らせない
+	SizeScale = 2.4, -- 星の大きさ（コインの直径 × これ）
+	Seconds = 0.45,
+	Color = Color3.fromRGB(255, 255, 230),
+}
+
+-- 来場者 NPC（にぎやかさの演出。本物のプレイヤーのふりはしない: 名前なし・当たり判定やランキングに関わらない）
+Config.Npc = {
+	Count = 8,
+	WalkSpeed = 9,
+	AreaMin = 62, -- 歩き回る範囲（水槽の中心からの距離）
+	AreaMax = 140,
+	IdleMin = 2,
+	IdleMax = 6,
+	ThrowChance = 0.3, -- 行動を選ぶたびに、デッキへ上がってコインを投げる確率
+	LookUpChance = 0.35, -- 水槽のそばで見上げる確率
+	DeckStay = 3,
+	WatchMin = 6,
+	WatchMax = 12,
+	CheerSeconds = 3,
+	CheerRadius = 200,
+	SkinColors = {
+		Color3.fromRGB(255, 220, 185),
+		Color3.fromRGB(240, 195, 150),
+		Color3.fromRGB(200, 150, 110),
+		Color3.fromRGB(150, 105, 75),
+	},
+	ShirtColors = {
+		Color3.fromRGB(60, 170, 255),
+		Color3.fromRGB(255, 110, 150),
+		Color3.fromRGB(255, 200, 70),
+		Color3.fromRGB(110, 220, 140),
+		Color3.fromRGB(170, 120, 255),
+		Color3.fromRGB(255, 140, 70),
+		Color3.fromRGB(240, 240, 250),
+	},
+	PantsColors = {
+		Color3.fromRGB(40, 50, 80),
+		Color3.fromRGB(70, 60, 50),
+		Color3.fromRGB(30, 30, 35),
+		Color3.fromRGB(80, 100, 140),
+	},
 }
 
 -- ===== 演出 =====

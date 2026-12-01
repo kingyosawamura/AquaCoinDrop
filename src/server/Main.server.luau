@@ -18,6 +18,9 @@ local CoinService = require(script.Parent.CoinService)
 local AquariumService = require(script.Parent.AquariumService)
 local ShopService = require(script.Parent.ShopService)
 local Cosmetics = require(script.Parent.Cosmetics)
+local NpcService = require(script.Parent.NpcService)
+local Leaderboards = require(script.Parent.Leaderboards)
+local Missions = require(script.Parent.Missions)
 
 local Remotes = ReplicatedStorage:WaitForChild("Remotes")
 local SyncEvent = Remotes:WaitForChild("Sync") :: RemoteEvent
@@ -33,6 +36,19 @@ PhysicsService:CollisionGroupSetCollidable(PLAYER_GROUP, PLAYER_GROUP, false)
 local world = WorldBuilder.build()
 CoinService.init(world)
 AquariumService.init(world)
+
+NpcService.init(world, PLAYER_GROUP)
+Leaderboards.init(world)
+CoinService.onCoinEvent(function(player, kind, n)
+	Missions.add(player, kind, n)
+end)
+CoinService.onWin(function(info)
+	Leaderboards.recordWin(info.player, info.amount, info.plate.takeAll == true)
+	Missions.add(info.player, "plateWins", 1)
+	if info.plate.takeAll then
+		NpcService.cheer(TankSim.platePos(1, workspace:GetServerTimeNow()))
+	end
+end)
 
 local CENTER = Config.Tank.Center
 -- デッキから戻ったときに立つ場所（水槽の正面）
@@ -130,12 +146,15 @@ local function snapshot(player: Player)
 		wins = data.wins,
 		bestWin = data.bestWin,
 		drops = data.drops,
+		throwsToday = if data.throwDay == today then data.throwsToday else 0,
 		dropsSinceRebirth = data.dropsSinceRebirth,
 		rebirths = data.rebirths,
 		rebirthNeed = Economy.rebirthDrops(data.rebirths),
 		bonusMult = Economy.bonusMultiplier(data.rebirths),
 		nextBonusMult = Economy.bonusMultiplier(data.rebirths + 1),
 		fishReleased = data.fishReleased,
+		fishBook = data.fishBook,
+		missions = Missions.snapshot(data),
 		cosmetics = data.cosmetics,
 		passes = passes,
 		aimSeed = CoinService.aimSeed(player),
@@ -161,8 +180,9 @@ end)
 local lastAction: { [Player]: number } = {}
 
 local handlers: { [string]: (Player, any, any, any) -> (boolean, string?) } = {
-	throw = function(player, x, z, useGold)
-		return CoinService.throw(player, x, z, useGold)
+	throw = function(player, x, z, options)
+		local opts = if type(options) == "table" then options else {}
+		return CoinService.throw(player, x, z, opts.gold, opts.count)
 	end,
 	toDeck = function(player)
 		toDeck(player)
@@ -174,6 +194,9 @@ local handlers: { [string]: (Player, any, any, any) -> (boolean, string?) } = {
 	end,
 	claimDaily = function(player)
 		return Rewards.claimDaily(player)
+	end,
+	claimMission = function(player, id)
+		return Missions.claim(player, id)
 	end,
 	claimPlaytime = function(player, index)
 		return Rewards.claimPlaytime(player, index)
