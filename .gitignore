@@ -1,0 +1,9 @@
+# Rojo build outputs / Studio place files
+*.rbxl
+*.rbxlx
+*.rbxl.lock
+*.rbxlx.lock
+sourcemap.json
+
+# Screenshots for thumbnails (local only)
+screenshots/
