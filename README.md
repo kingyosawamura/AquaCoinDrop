@@ -70,10 +70,11 @@
 - 初回 10 枚 / デイリー 10 枚 / 連続ログイン 3 日ごとに +20 枚（3・6・9 日目…）/ プレイ時間 5・15・30・60 分 / 毎日のミッション
 - 転生: 累計投下枚数が 30 ×（転生回数＋1）に届くと転生でき、無料配布の投下コインが永続 +20% ずつ増える
 
-## 課金（ID は未設定 = 0）
+## 課金（Creator Dashboard で作成済み。ゲーム: Aqua Coin Drop / ユニバース 10780189638）
 - Developer Product: 投下コイン 10 枚 / 50 枚、超巨大ゴールドコイン（面積 3 倍・当たると全報酬 3 倍）
 - Game Pass: デイリー配布 2 倍、照準ガイド（軌道予測）
-- 作成したら ID を `src/shared/Monetization.luau` に書き込む。0 のままだと Studio ではシミュレーション、本番では「Coming soon!」
+- ID は `src/shared/Monetization.luau`。値段は固定（「管理された価格設定」はオフ）なので、変えるときはダッシュボードと priceLabel の両方を直す
+- id = 0 にすると、Studio ではシミュレーション、本番では「Coming soon!」
 - アイコン: `store_icons/product_tokens10.png` / `product_tokens50.png` / `product_giant_gold.png` / `pass_daily_x2.png` / `pass_aim_guide.png`、ゲームは `game_icon.png`
 
 ## 保存先（DataStore）
