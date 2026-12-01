@@ -27,7 +27,12 @@ local player = Players.LocalPlayer
 local Remotes = ReplicatedStorage:WaitForChild("Remotes")
 local State = ReplicatedStorage:WaitForChild("State")
 local ActionFunction = Remotes:WaitForChild("Action") :: RemoteFunction
-local JackpotValue = State:WaitForChild("Jackpot") :: IntValue
+-- 水槽ごとの JACKPOT（サーバーが State.Jackpot1 / 2 / 3 を作る）
+local jackpotValues: { IntValue } = {}
+for k = 1, #Config.Tanks do
+	jackpotValues[k] = State:WaitForChild("Jackpot" .. k) :: IntValue
+end
+local currentTank = 1 -- 画面に出す水槽（いちばん近い水槽）
 
 local Hud = {}
 
@@ -165,6 +170,7 @@ local function addPressAnimation(btn: GuiButton)
 	local hovering = false
 	btn.MouseEnter:Connect(function()
 		hovering = true
+		Effects.play("Hover")
 		TweenService:Create(scale, TweenInfo.new(0.12), { Scale = 1.06 }):Play()
 	end)
 	btn.MouseLeave:Connect(function()
@@ -245,8 +251,17 @@ type Counter = { set: (number) -> () }
 local function counter(target: TextLabel, suffix: string?): Counter
 	local value = new("NumberValue", { Value = 0 })
 	local tween: Tween? = nil
+	local lastShown = 0
+	local lastTick = 0
 	value.Changed:Connect(function(v)
-		target.Text = Format.number(math.floor(v + 0.5)) .. (suffix or "")
+		local shown = math.floor(v + 0.5)
+		target.Text = Format.number(shown) .. (suffix or "")
+		-- 数字が増えている間はチチチと鳴らす
+		if shown > lastShown and os.clock() - lastTick >= Config.Audio.TickInterval then
+			lastTick = os.clock()
+			Effects.play("Tick", 1 + math.random() * 0.2)
+		end
+		lastShown = shown
 	end)
 	target.Text = "0" .. (suffix or "")
 	return {
@@ -267,9 +282,9 @@ local function counter(target: TextLabel, suffix: string?): Counter
 end
 
 -- サーバーに操作を送り、結果をお知らせに出す
-local function act(action: string, a: any?, b: any?): boolean
+local function act(action: string, a: any?, b: any?, c: any?): boolean
 	Effects.play("Click")
-	local ok, msg = ActionFunction:InvokeServer(action, a, b)
+	local ok, msg = ActionFunction:InvokeServer(action, a, b, c)
 	if msg then
 		Hud.toast(msg, if ok then THEME.Green else THEME.Red)
 	end
@@ -437,10 +452,10 @@ local jackpotLabel = label({
 	TextStrokeColor3 = Color3.fromRGB(90, 45, 0),
 	Parent = jackpotPanel,
 })
-label({
+local jackpotTankLabel = label({
 	Position = UDim2.new(0, 90, 1, -26),
 	Size = UDim2.new(1, -180, 0, 18),
-	Text = "coins at the bottom",
+	Text = Config.Tanks[1].name,
 	TextColor3 = Color3.fromRGB(255, 220, 150),
 	TextStrokeTransparency = 0.8,
 	Parent = jackpotPanel,
@@ -448,24 +463,75 @@ label({
 local jackpotScale = new("UIScale", { Parent = jackpotPanel })
 local jackpotCounter = counter(jackpotLabel)
 
-local lastJackpot = JackpotValue.Value
+local lastJackpot: { number } = {}
 
-local function refreshJackpot()
-	local value = JackpotValue.Value
-	-- 区切りの枚数を超えたらお知らせ
-	for _, milestone in Config.JackpotMilestones do
-		if lastJackpot < milestone and value >= milestone then
-			Hud.banner(string.format("JACKPOT reached %s coins!", Format.number(milestone)), THEME.Gold)
-			Effects.play("Fever", 0.8)
+-- いま見ている水槽の JACKPOT を表示する
+local function showJackpot(pop: boolean)
+	jackpotCounter.set(jackpotValues[currentTank].Value)
+	jackpotTankLabel.Text = Config.Tanks[currentTank].name
+	if pop then
+		jackpotScale.Scale = 1.1
+		TweenService:Create(jackpotScale, TweenInfo.new(0.35, Enum.EasingStyle.Back), { Scale = 1 }):Play()
+	end
+end
+
+for k, value in jackpotValues do
+	lastJackpot[k] = value.Value
+	value.Changed:Connect(function(n)
+		-- 区切りの枚数を超えたらお知らせ（どの水槽でも）
+		for _, milestone in Config.JackpotMilestones do
+			if lastJackpot[k] < milestone and n >= milestone then
+				Hud.banner(
+					string.format("%s JACKPOT reached %s coins!", Config.Tanks[k].name, Format.number(milestone)),
+					THEME.Gold
+				)
+				Effects.play("Fever", 0.8)
+			end
+		end
+		lastJackpot[k] = n
+		if k == currentTank then
+			showJackpot(true)
+		end
+	end)
+end
+showJackpot(false)
+
+-- いちばん近い水槽が変わったら呼ぶ（JACKPOT 表示と投下コストがその水槽のものになる）
+local refreshCostRef: (() -> ())? = nil
+function Hud.setTank(k: number)
+	if Config.Tanks[k] and k ~= currentTank then
+		currentTank = k
+		showJackpot(true)
+		if refreshCostRef then
+			refreshCostRef()
 		end
 	end
-	lastJackpot = value
-	jackpotCounter.set(value)
-	jackpotScale.Scale = 1.1
-	TweenService:Create(jackpotScale, TweenInfo.new(0.35, Enum.EasingStyle.Back), { Scale = 1 }):Play()
 end
-JackpotValue.Changed:Connect(refreshJackpot)
-refreshJackpot()
+
+-- ===== BGM のオン・オフ（右上） =====
+
+local musicToggleCallback: ((boolean) -> ())? = nil
+local musicOn = true
+local musicButton = button({
+	AnchorPoint = Vector2.new(1, 0),
+	Position = UDim2.new(1, -14, 0, 14),
+	Size = UDim2.fromOffset(110, 44),
+	Text = "🔊 BGM",
+	Parent = root,
+}, THEME.Blue)
+musicButton.Activated:Connect(function()
+	musicOn = not musicOn
+	musicButton.Text = if musicOn then "🔊 BGM" else "🔇 BGM"
+	setButtonColor(musicButton, if musicOn then THEME.Blue else THEME.Grey)
+	Effects.play("Click")
+	if musicToggleCallback then
+		musicToggleCallback(musicOn)
+	end
+end)
+
+function Hud.onMusicToggle(cb: (boolean) -> ())
+	musicToggleCallback = cb
+end
 
 -- ===== 所持コイン（左上） =====
 
@@ -646,7 +712,7 @@ for i = 1, Config.CoinTrackerMax do
 	})
 end
 
-function Hud.setCoinTracker(list: { { height: number, eta: number } })
+function Hud.setCoinTracker(list: { { height: number, eta: number, tank: number } })
 	local n = math.min(#list, Config.CoinTrackerMax)
 	trackerPanel.Visible = n > 0
 	trackerPanel.Size = UDim2.fromOffset(230, 40 + n * 26)
@@ -719,7 +785,7 @@ local function refreshCountButtons()
 		costLabel.Text = "Uses 1 Giant Gold Coin"
 		costLabel.TextColor3 = THEME.Gold
 	else
-		local cost = Economy.throwCost(throwCount, used)
+		local cost = Economy.throwCost(throwCount, used) * Config.Tanks[currentTank].CostMult
 		costLabel.Text = if over
 			then string.format("x%d COST! Uses %d Drop Coins", Config.OverLimitCostMult, cost)
 			else string.format("Uses %d Drop Coin%s", cost, if cost == 1 then "" else "s")
@@ -741,6 +807,7 @@ for _, n in Config.ThrowCounts do
 end
 refreshCountButtons()
 refreshCountButtonsRef = refreshCountButtons
+refreshCostRef = refreshCountButtons
 
 function Hud.getThrowCount(): number
 	return throwCount
@@ -1272,9 +1339,26 @@ local tabBar = new("Frame", {
 	Parent = shopPanel,
 })
 new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 8), Parent = tabBar })
+-- 魚・オブジェを入れる水槽を選ぶ
+local shopTank = 1
+local tankBar = new("Frame", {
+	Position = UDim2.fromOffset(18, 116),
+	Size = UDim2.new(1, -36, 0, 38),
+	BackgroundTransparency = 1,
+	ZIndex = 11,
+	Parent = shopPanel,
+})
+new("UIListLayout", {
+	FillDirection = Enum.FillDirection.Horizontal,
+	Padding = UDim.new(0, 8),
+	VerticalAlignment = Enum.VerticalAlignment.Center,
+	Parent = tankBar,
+})
+label({ Size = UDim2.fromOffset(110, 30), Text = "RELEASE INTO:", TextColor3 = THEME.SubText, ZIndex = 12, Parent = tankBar })
+local tankButtons: { TextButton } = {}
 local shopScroll = new("ScrollingFrame", {
-	Position = UDim2.fromOffset(18, 120),
-	Size = UDim2.new(1, -36, 1, -136),
+	Position = UDim2.fromOffset(18, 162),
+	Size = UDim2.new(1, -36, 1, -178),
 	BackgroundTransparency = 1,
 	BorderSizePixel = 0,
 	ScrollBarThickness = 8,
@@ -1295,6 +1379,16 @@ new("UIPadding", { PaddingTop = UDim.new(0, 4), PaddingLeft = UDim.new(0, 4), Pa
 local shopTab = "fish"
 local tabButtons: { [string]: TextButton } = {}
 local renderShop: () -> ()
+
+for k, def in Config.Tanks do
+	local b = button({ Size = UDim2.fromOffset(170, 36), Text = def.name, ZIndex = 12, Parent = tankBar }, THEME.Grey)
+	b.Activated:Connect(function()
+		Effects.play("Click")
+		shopTank = k
+		renderShop()
+	end)
+	tankButtons[k] = b
+end
 
 for _, def in { { "fish", "🐟 FISH" }, { "ornament", "🏰 DECOR" }, { "cosmetic", "✨ STYLE" } } do
 	local key = def[1]
@@ -1360,6 +1454,11 @@ renderShop = function()
 	for key, b in tabButtons do
 		setButtonColor(b, if key == shopTab then THEME.Pink else THEME.Grey)
 	end
+	-- 水槽の選択は、魚とオブジェのときだけ
+	tankBar.Visible = shopTab ~= "cosmetic"
+	for k, b in tankButtons do
+		setButtonColor(b, if k == shopTank then Config.Tanks[k].FrameColor else THEME.Grey)
+	end
 	for _, child in shopScroll:GetChildren() do
 		if child:IsA("Frame") then
 			child:Destroy()
@@ -1373,12 +1472,12 @@ renderShop = function()
 				i,
 				FISH_ICON[key] or "🐟",
 				def.name,
-				"Swims for 3 days with your name",
+				"Swims 3 days in " .. Config.Tanks[shopTank].name,
 				def.body,
 				priceText(def.price),
 				if prize >= def.price then THEME.Green else THEME.Grey,
 				function()
-					act("buy", "fish", key)
+					act("buy", "fish", key, shopTank)
 				end
 			)
 		end
@@ -1389,12 +1488,12 @@ renderShop = function()
 				i,
 				ORNAMENT_ICON[key] or "🏰",
 				def.name,
-				"Decorates the tank floor for 24h",
+				"Decorates " .. Config.Tanks[shopTank].name .. " for 24h",
 				def.color,
 				priceText(def.price),
 				if prize >= def.price then THEME.Green else THEME.Grey,
 				function()
-					act("buy", "ornament", key)
+					act("buy", "ornament", key, shopTank)
 				end
 			)
 		end

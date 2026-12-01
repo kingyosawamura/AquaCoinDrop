@@ -1,6 +1,7 @@
 --[[
 	Config: ゲームの数値をすべてここにまとめる（コードに数値を直書きしない）。
-	単位は stud（1 stud ≒ 0.28 m）。座標の原点は水槽の中心の真下（地上フロア）。
+	単位は stud（1 stud ≒ 0.28 m）。座標の原点はメインの水槽（CORAL REEF）の中心の真下（地上フロア）。
+	水槽は Config.Tanks に 3 つ並んでいて、ゲーム中は番号（1, 2, 3）で呼ぶ。
 ]]
 
 local Config = {}
@@ -38,18 +39,12 @@ Config.DailyThrows = 10 -- 1 日にふつうのコストで投入できる回数
 Config.OverLimitCostMult = 2 -- 11 回目からは、使う投下コインがこの倍数になる
 Config.MultiSpread = 3.5 -- まとめて投げたコインが照準のまわりに散らばる半径
 Config.MultiStagger = 0.12 -- まとめて投げたコインが 1 枚ずつ入る間隔（秒）
-Config.WarpDelay = 0.5 -- 投げてから地上へワープするまでの秒数
 Config.LobbyWalkSpeed = 20
 
--- ===== 水槽 =====
+-- ===== 水槽（3 つ共通の見た目） =====
 Config.Tank = {
-	Center = Vector3.new(0, 0, 0),
-	Radius = 45,
 	FloorY = 4, -- 水槽の底（皿やコインが乗る面）の高さ
-	Height = 300, -- 水の高さ（約 84 m）
-	PedestalRadius = 52,
-	WaterColor = Color3.fromRGB(70, 200, 255),
-	WaterTransparency = 0.7,
+	PedestalExtra = 7, -- 台座の半径 = 水槽の半径 + これ
 	-- 水の外側のガラスの筒（縦の枠と、光の映り込みの筋でガラスの面を見せる）
 	Glass = {
 		Thickness = 0.6, -- 水の外側にどれだけ厚くするか
@@ -58,49 +53,194 @@ Config.Tank = {
 		Reflectance = 0.3,
 		FrameCount = 12, -- 縦の枠の本数
 		FrameWidth = 0.9,
-		FrameColor = Color3.fromRGB(170, 230, 255),
 		StreakCount = 24, -- 映り込みの白い筋の本数
 		StreakWidths = { 0.5, 1.4, 0.8 },
 		StreakTransparency = 0.8,
 	},
-	LightColor = Color3.fromRGB(110, 225, 255), -- 水槽の中の明かり
 	LightBrightness = 3,
 	LightRange = 70,
 	FeverColor = Color3.fromRGB(255, 200, 40),
 	FeverSeconds = 10,
-	BubbleRate = 25,
+	BubbleRate = 12,
+	-- 水面（薄い板 + 光の波紋 + きらめき）
+	Surface = {
+		Depth = 0.35, -- 水の上端からどれだけ下に張るか
+		Transparency = 0.55,
+		Reflectance = 0.25,
+		BobAmount = 0.15, -- 上下のゆれ
+		RippleInterval = 0.3, -- この秒数ごとに波紋が 1 つ広がる（水槽ごと）
+		RippleSizeMin = 6,
+		RippleSizeMax = 18,
+		RippleSeconds = 2.2,
+		GlintInterval = 0.25,
+	},
+}
+
+local COIN_DIAMETER = 3 -- コインの直径（Config.Coin.Diameter と同じ。皿の大きさの基準）
+
+-- 皿の並び: 中央に赤い総取りの皿（直径 = コイン 1.5 枚分）、まわりをピンクの皿 3 枚（直径 = コイン 2 枚分）が回る
+local function plateSet(orbit: number, orbitSpeed: number, fixed: number)
+	local plates = {
+		{
+			kind = "center",
+			label = "JACKPOT",
+			takeAll = true, -- 底のコインを全部回収
+			radius = COIN_DIAMETER * 1.5 / 2,
+			color = Color3.fromRGB(255, 40, 50), -- 赤
+			orbit = 0,
+			orbitSpeed = 0,
+			orbitPhase = 0,
+		},
+	}
+	for k = 0, 2 do
+		table.insert(plates, {
+			kind = "ring",
+			label = "+" .. fixed,
+			fixed = fixed, -- 決まった枚数をもらえる
+			radius = COIN_DIAMETER,
+			color = Color3.fromRGB(255, 120, 200), -- ピンク
+			orbit = orbit,
+			orbitSpeed = orbitSpeed,
+			orbitPhase = k * math.pi * 2 / 3,
+		})
+	end
+	return plates
+end
+
+-- 3 つの水槽。番号の順（1 = メイン）
+--   Rings: 水流リング（円を描いて動き、くぐったコインを流れの向きに押し流す）
+--   Prisms: ×2 分裂プリズム（往復して動き、通ったコインが 2 枚に分かれる）
+--   CostMult: 1 枚投げるのに使う投下コインの倍率 / JackpotInitial: 底に最初から沈んでいる枚数
+Config.Tanks = {
+	{
+		id = "coral",
+		name = "CORAL REEF",
+		Theme = "reef", -- 沈没船・宝箱・海藻
+		Center = Vector3.new(0, 0, 0),
+		Radius = 45,
+		Height = 300, -- 約 84 m
+		WaterColor = Color3.fromRGB(70, 200, 255),
+		WaterTransparency = 0.7,
+		SurfaceColor = Color3.fromRGB(170, 240, 255),
+		FloorColor = Color3.fromRGB(78, 66, 48), -- 暗めの砂でコインを目立たせる
+		LightColor = Color3.fromRGB(110, 225, 255),
+		FrameColor = Color3.fromRGB(170, 230, 255),
+		CostMult = 1,
+		JackpotInitial = 200,
+		Plates = plateSet(13, 0.12, 30),
+		Rings = {
+			{ height = 0.75, radius = 11, orbit = 20, speed = 0.22, phase = 0, push = 9, color = Color3.fromRGB(0, 255, 220) },
+			{ height = 0.5, radius = 12, orbit = 16, speed = -0.3, phase = 2.1, push = 10, color = Color3.fromRGB(80, 160, 255) },
+			{ height = 0.27, radius = 10, orbit = 22, speed = 0.18, phase = 4.0, push = 8, color = Color3.fromRGB(170, 110, 255) },
+		},
+		Prisms = {
+			{ height = 0.62, radius = 4.5, amp = 26, speed = 0.27, phase = 0, angle = 30 },
+			{ height = 0.38, radius = 4.5, amp = 24, speed = 0.33, phase = 1.7, angle = 120 },
+		},
+		UpPad = Vector3.new(30, 0.05, 82), -- 地上のワープパッド（地面と面が重ならないよう少し浮かせる）
+		FacingAngle = 90, -- スポーンのある方角（度）。デッキの到着位置・階段の入口・看板の向き
+		StairTurns = 3, -- らせん階段の巻き数
+	},
+	{
+		id = "deep",
+		name = "DEEP SEA",
+		Theme = "deep", -- 光るサンゴ・暗い岩・チューブワーム
+		Center = Vector3.new(-210, 0, -40),
+		Radius = 32,
+		Height = 400, -- 細くて高い: 長く落ちる
+		WaterColor = Color3.fromRGB(25, 55, 140),
+		WaterTransparency = 0.62,
+		SurfaceColor = Color3.fromRGB(90, 140, 255),
+		FloorColor = Color3.fromRGB(28, 28, 42),
+		LightColor = Color3.fromRGB(120, 100, 255),
+		FrameColor = Color3.fromRGB(150, 110, 255),
+		CostMult = 1,
+		JackpotInitial = 200,
+		Plates = plateSet(10, 0.22, 30), -- まわりの皿が速く回る
+		Rings = {
+			{ height = 0.85, radius = 8, orbit = 12, speed = 0.4, phase = 0, push = 11, color = Color3.fromRGB(0, 255, 240) },
+			{ height = 0.68, radius = 8, orbit = 14, speed = -0.45, phase = 1.3, push = 12, color = Color3.fromRGB(120, 140, 255) },
+			{ height = 0.5, radius = 9, orbit = 10, speed = 0.5, phase = 2.6, push = 12, color = Color3.fromRGB(200, 90, 255) },
+			{ height = 0.33, radius = 8, orbit = 13, speed = -0.38, phase = 3.9, push = 11, color = Color3.fromRGB(0, 200, 255) },
+			{ height = 0.17, radius = 8, orbit = 11, speed = 0.42, phase = 5.2, push = 10, color = Color3.fromRGB(255, 100, 220) },
+		},
+		Prisms = {
+			{ height = 0.75, radius = 4, amp = 16, speed = 0.4, phase = 0, angle = 0 },
+			{ height = 0.45, radius = 4, amp = 15, speed = 0.45, phase = 1.2, angle = 60 },
+			{ height = 0.25, radius = 4, amp = 16, speed = 0.5, phase = 2.4, angle = 120 },
+		},
+		UpPad = Vector3.new(-140, 0.05, 44),
+		FacingAngle = 31,
+		StairTurns = 4,
+	},
+	{
+		id = "royal",
+		name = "ROYAL PALACE",
+		Theme = "royal", -- 崩れた柱・王冠・宝箱の山
+		Center = Vector3.new(210, 0, -40),
+		Radius = 58,
+		Height = 170, -- 太くて低い: すぐ結果が出る
+		WaterColor = Color3.fromRGB(150, 210, 255),
+		WaterTransparency = 0.72,
+		SurfaceColor = Color3.fromRGB(255, 240, 190),
+		FloorColor = Color3.fromRGB(60, 30, 85),
+		LightColor = Color3.fromRGB(255, 215, 140),
+		FrameColor = Color3.fromRGB(255, 210, 90),
+		CostMult = 2, -- 高級: 1 枚投げるのに 2 枚
+		JackpotInitial = 500,
+		Plates = plateSet(18, 0.1, 60), -- まわりの皿は +60
+		Rings = {
+			{ height = 0.5, radius = 13, orbit = 24, speed = 0.15, phase = 0, push = 7, color = Color3.fromRGB(255, 220, 120) },
+		},
+		Prisms = {
+			{ height = 0.7, radius = 5, amp = 30, speed = 0.2, phase = 0, angle = 45 },
+		},
+		UpPad = Vector3.new(140, 0.05, 44),
+		FacingAngle = 149,
+		StairTurns = 2,
+	},
 }
 
 -- ===== 投下デッキ（水槽のてっぺんを一周する足場） =====
 Config.Deck = {
-	InnerRadius = 46,
-	OuterRadius = 62,
+	Gap = 1, -- 内側の半径 = 水槽の半径 + これ
+	Width = 16, -- 外側の半径 = 内側 + これ
 	Segments = 48,
 	Thickness = 2,
 	RailHeight = 10, -- ジャンプで越えられない高さ
 	Color = Color3.fromRGB(60, 110, 160),
-	ArriveAngle = 90, -- エレベーターで着く位置（度。90 = +Z 側 = スポーン側）
-	DownPadAngle = 0, -- 地上へ戻るパッドの位置（度）
+}
+
+-- ===== らせん階段（地上からデッキの外側まで、水槽のまわりを巻くゆるやかな坂） =====
+Config.Stairs = {
+	Width = 8,
+	Thickness = 1,
+	SegmentsPerTurn = 48,
+	RailHeight = 3, -- 見た目のガラスの手すり
+	ColliderHeight = 9, -- 透明な当たり判定（ジャンプで越えられない）
+	Color = Color3.fromRGB(70, 120, 175),
+	EdgeColor = Color3.fromRGB(120, 230, 255),
+	PillarEvery = 8, -- この段数ごとに支柱
+	TopOpening = 18, -- デッキ側の手すりを開けておく角度（度）
+	ViewGap = 6, -- 観覧位置 = 階段の外側 + これ
 }
 
 -- ===== 地上フロアの配置 =====
 Config.Lobby = {
 	-- スポーン地点（水槽のすぐ前の床）。default.project.json の LobbySpawn の Position と同じ値にしておく
 	Spawn = Vector3.new(0, 0, 88),
-	UpPad = Vector3.new(30, 0, 76), -- デッキへ上がるワープパッド（スポーンの右前）
 	PadSize = Vector3.new(14, 1, 14),
-	ViewRadius = 60, -- 投げたあとにワープする観覧位置（水槽の中心からの距離）
-	ShopBooth = Vector3.new(-34, 0, 98),
-	JackpotBoard = Vector3.new(-78, 0, 48),
-	ContributorBoard = Vector3.new(78, 0, 48),
-	RecentBoard = Vector3.new(-104, 0, 0), -- 最近の当たり（全サーバー）
-	BestBoard = Vector3.new(104, 0, 0), -- いちばん大きく当てた人のランキング（全サーバー）
+	ShopBooth = Vector3.new(-34, 0, 104),
+	JackpotBoard = Vector3.new(-84, 0, 64), -- 3 つの水槽の JACKPOT 一覧
+	ContributorBoard = Vector3.new(84, 0, 64),
+	RecentBoard = Vector3.new(-120, 0, 112), -- 最近の当たり（全サーバー）
+	BestBoard = Vector3.new(120, 0, 112), -- いちばん大きく当てた人のランキング（全サーバー）
 	BoardSize = Vector2.new(44, 30),
 }
 
 -- ===== コイン =====
 Config.Coin = {
-	Diameter = 3,
+	Diameter = COIN_DIAMETER,
 	Thickness = 0.5,
 	BigScale = math.sqrt(3), -- 超巨大ゴールドコイン（面積 3 倍）
 	EnterDepth = 3, -- 水面からこの深さで沈み始める
@@ -118,67 +258,57 @@ Config.Coin = {
 	SampleEvery = 6, -- 6 ステップ（0.2 秒）ごとに位置を記録してクライアントへ送る
 	MaxSimSeconds = 45,
 	HitFactor = 0.6, -- 皿の半径 + コインの半径 × これ 以内なら「入った」
-	Color = Color3.fromRGB(255, 205, 70),
-	BigColor = Color3.fromRGB(255, 160, 20),
+	Color = Color3.fromRGB(255, 170, 45), -- 少しオレンジ寄りの金色
+	MineColor = Color3.fromRGB(90, 255, 170), -- 自分が投げたコインは、自分の画面ではこの色に見える
+	PileHighlight = Color3.fromRGB(255, 200, 110), -- 底のコインの色のばらつき
+	BigColor = Color3.fromRGB(255, 140, 20),
 }
 
--- ===== ジャックポット =====
+-- ===== ジャックポット（水槽ごとに別。最初の枚数は Config.Tanks の JackpotInitial） =====
 Config.Jackpot = {
-	Initial = 200, -- 最初から底に沈んでいる枚数
 	MissAdd = 1, -- 外れたコイン 1 枚で増える枚数
 	BigMissAdd = 3, -- 外れた超巨大コイン
 	MaxPileParts = 320, -- 底に見せるコインパーツの上限（多すぎると重いので）
 	BigRewardMult = 3, -- 超巨大コインで当てたときの倍率
 }
 
--- ===== 底の皿 =====
--- 中央の皿（直径 = コイン 1.5 枚分）に入ると、底に溜まっている全コインを総取り。
--- まわりの 3 枚（直径 = コイン 2 枚分）は中央のまわりをゆっくり回っていて、入ると +30 枚。
--- 位置 = 水槽の中心 + 半径 orbit の円の上（角度 = orbitSpeed × 時刻 + orbitPhase）
-Config.Plates = {
-	{
-		kind = "center",
-		label = "JACKPOT",
-		takeAll = true, -- 底のコインを全部回収
-		radius = Config.Coin.Diameter * 1.5 / 2,
-		color = Color3.fromRGB(255, 205, 60),
-		orbit = 0,
-		orbitSpeed = 0,
-		orbitPhase = 0,
-	},
-	{
-		kind = "ring",
-		label = "+30",
-		fixed = 30, -- 決まった枚数をもらえる
-		radius = Config.Coin.Diameter,
-		color = Color3.fromRGB(120, 230, 255),
-		orbit = 13,
-		orbitSpeed = 0.12,
-		orbitPhase = 0,
-	},
-	{
-		kind = "ring",
-		label = "+30",
-		fixed = 30,
-		radius = Config.Coin.Diameter,
-		color = Color3.fromRGB(120, 230, 255),
-		orbit = 13,
-		orbitSpeed = 0.12,
-		orbitPhase = math.pi * 2 / 3,
-	},
-	{
-		kind = "ring",
-		label = "+30",
-		fixed = 30,
-		radius = Config.Coin.Diameter,
-		color = Color3.fromRGB(120, 230, 255),
-		orbit = 13,
-		orbitSpeed = 0.12,
-		orbitPhase = math.pi * 4 / 3,
-	},
-}
 Config.JackpotTitle = "jackpot_legend" -- 中央の皿で当てたときにもらえる限定称号
 Config.NearMissMargin = 3 -- 皿のふちからこの距離以内に落ちたら「SO CLOSE!」
+
+-- ===== 海底の飾り（見た目だけ。水槽のテーマごと） =====
+Config.Seabed = {
+	Seed = 77, -- 毎回同じ配置にする
+	ClearRadius = 20, -- 皿の通り道には何も置かない（まわりの皿の軌道 + この余白）
+	ClearMargin = 6,
+	WoodColor = Color3.fromRGB(95, 62, 38),
+	WoodDark = Color3.fromRGB(60, 40, 26),
+	RockColor = Color3.fromRGB(85, 95, 105),
+	SeaweedColor = Color3.fromRGB(40, 150, 80),
+	-- reef（CORAL REEF）
+	Ship = { Angle = 210, Radius = 30, Length = 22, Tilt = 22, Sink = 1.2, MastHeight = 16 },
+	Chests = {
+		{ angle = 40, radius = 30, yaw = 20 },
+		{ angle = 120, radius = 34, yaw = -40 },
+		{ angle = 300, radius = 28, yaw = 70 },
+	},
+	RockCount = 12,
+	BarrelCount = 4,
+	SeaweedCount = 14,
+	SeaweedSway = 0.18, -- 揺れる角度（ラジアン）
+	VentIntervalMin = 1.5, -- どこかの口からポコポコと気泡が出る間隔
+	VentIntervalMax = 4,
+	VentBurst = 14,
+	-- deep（DEEP SEA）: 光るサンゴとチューブワーム
+	GlowCoralCount = 16,
+	GlowColors = { Color3.fromRGB(0, 255, 230), Color3.fromRGB(190, 90, 255), Color3.fromRGB(80, 140, 255) },
+	TubeCount = 10,
+	-- royal（ROYAL PALACE）: 崩れた大理石の柱・王冠・宝箱
+	ColumnCount = 8,
+	MarbleColor = Color3.fromRGB(235, 230, 245),
+	GoldColor = Color3.fromRGB(255, 205, 70),
+	RoyalChestCount = 5,
+	CrownCount = 3,
+}
 
 -- 2 つの面が同じ高さで重なると、描画がちらつく（Z ファイティング）。少しずらす量
 Config.SurfaceGap = 0.06
@@ -186,21 +316,11 @@ Config.PlateHover = 0.8 -- 皿が底からどれだけ浮いているか
 Config.TopBlockerHeight = 60 -- 水槽の真上に入れないようにする見えない壁の高さ
 
 -- ===== 水中ギミック =====
--- 水流リング: 円を描いて動き、くぐったコインを流れの向きに押し流す
-Config.Rings = {
-	{ height = 0.75, radius = 11, orbit = 20, speed = 0.22, phase = 0, push = 9, color = Color3.fromRGB(0, 255, 220) },
-	{ height = 0.5, radius = 12, orbit = 16, speed = -0.3, phase = 2.1, push = 10, color = Color3.fromRGB(80, 160, 255) },
-	{ height = 0.27, radius = 10, orbit = 22, speed = 0.18, phase = 4.0, push = 8, color = Color3.fromRGB(170, 110, 255) },
-}
+-- ===== 水中ギミック（共通の数値。リングとプリズムの一覧は Config.Tanks） =====
 Config.RingSlow = 0.55 -- リングを通ってしばらくは沈む速さがこの倍率になる
 Config.RingSlowSeconds = 1.5
 Config.RingPushDecay = 2.0 -- 押し流す力が弱まるまでの秒数
 
--- ×2 分裂プリズム: 往復して動き、通ったコインが 2 枚に分かれる（1 枚のコインにつき 1 回まで）
-Config.Prisms = {
-	{ height = 0.62, radius = 4.5, amp = 26, speed = 0.27, phase = 0, angle = 30 },
-	{ height = 0.38, radius = 4.5, amp = 24, speed = 0.33, phase = 1.7, angle = 120 },
-}
 Config.PrismKick = 4 -- 分裂したコインが左右に離れる速さ
 
 -- リング通過・分裂の演出
@@ -248,11 +368,11 @@ Config.RebirthDropsBase = 30 -- 必要投下回数 = 30 × (転生回数 + 1)
 Config.RebirthBonusStep = 0.2
 
 -- ===== 景品交換ショップ（景品コインで交換） =====
-Config.MaxFish = 30
+Config.MaxFish = 30 -- 水槽ごと
 Config.FishLifetime = 72 * 3600
 Config.OrnamentLifetime = 24 * 3600
-Config.OrnamentSlots = 12
-Config.OrnamentRingRadius = 38
+Config.OrnamentSlots = 12 -- 水槽ごと
+Config.OrnamentRingFrac = 0.84 -- 飾りを置く円の半径 = 水槽の半径 × これ
 
 Config.FishOrder = { "tetra", "clown", "angel", "koi", "manta" }
 Config.Fish = {
@@ -327,8 +447,7 @@ Config.Glint = {
 Config.Npc = {
 	Count = 8,
 	WalkSpeed = 9,
-	AreaMin = 62, -- 歩き回る範囲（水槽の中心からの距離）
-	AreaMax = 140,
+	AreaBand = 45, -- 歩き回る範囲（どれかの水槽の観覧位置から、外側へこの幅）
 	IdleMin = 2,
 	IdleMax = 6,
 	ThrowChance = 0.3, -- 行動を選ぶたびに、デッキへ上がってコインを投げる確率
@@ -419,6 +538,22 @@ Config.Decor = {
 	BaseLightColor = Color3.fromRGB(120, 220, 255),
 	BaseLightBrightness = 4,
 	BaseLightRange = 45,
+}
+
+-- ===== 音 =====
+Config.Audio = {
+	-- アップロードした BGM の曲（Creator Dashboard でアップロードした音声の ID）。
+	-- 例: "rbxassetid://1234567890"。空のときは、標準の電子音でプログラム演奏する BGM になる
+	MainTrack = "rbxassetid://114321444413172", -- AquaCoinDrop Main BGM（Suno・有料プランで作成）
+	MainTrackVolume = 0.5,
+	FeverPlaybackSpeed = 1.06, -- フィーバー中は曲を少しだけ速く・高くして盛り上げる
+	MusicVolume = 0.4, -- BGM 全体の音量
+	Bpm = 128,
+	Transpose = 0, -- BGM 全体の音の高さ（半音）
+	CountdownSeconds = 3, -- 自分のコインが着地するこの秒数前から、1 秒ごとにピッと鳴らす
+	ShowerClinks = 24, -- ジャックポットでジャラジャラ鳴るチャリンの数
+	ShowerSeconds = 1.4,
+	TickInterval = 0.05, -- 数字が増えるときのチチチの間隔
 }
 
 Config.Shake = {

@@ -25,6 +25,9 @@ soundFolder.Parent = SoundService
 local templates: { [string]: Sound } = {}
 
 for name, def in SoundsModule.defs do
+	if def.music then
+		continue -- BGM の楽器は Music.luau が使う
+	end
 	local s = Instance.new("Sound")
 	s.Name = name
 	s.SoundId = def.id
@@ -86,6 +89,21 @@ function Effects.playAt(name: string, position: Vector3, speedMul: number?)
 	s.Parent = holder
 	s:Play()
 	Debris:AddItem(holder, 4)
+end
+
+-- ジャラジャラ: チャリンを高さを変えて何回も鳴らす（ジャックポットのコインのシャワー）
+function Effects.coinShower(count: number, seconds: number)
+	for _ = 1, count do
+		task.delay(math.random() * seconds, Effects.play, "Clink", 0.8 + math.random() * 0.7)
+	end
+end
+
+-- ジャックポットのファンファーレ（ド・ミ・ソ・ド…と駆け上がる）
+function Effects.fanfare()
+	for i, ratio in SoundsModule.fanfare do
+		task.delay((i - 1) * 0.09, Effects.play, "Coin", ratio)
+	end
+	task.delay(#SoundsModule.fanfare * 0.09, Effects.play, "Coin", 4)
 end
 
 -- 報酬獲得時の上昇アルペジオ

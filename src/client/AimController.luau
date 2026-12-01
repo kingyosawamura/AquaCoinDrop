@@ -20,9 +20,7 @@ local ActionFunction = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("A
 
 local AimController = {}
 
-local TANK = Config.Tank
-local CENTER = TANK.Center
-local AIM_RADIUS = TANK.Radius - 4
+local tankK = 1 -- いま立っているデッキの水槽
 local GUIDE_DOTS = 60
 local GUIDE_INTERVAL = 0.15
 
@@ -133,17 +131,20 @@ local function rayToSurface(ray: Ray): Vector3?
 	if dir.Y >= -0.01 then
 		return nil
 	end
-	local t = (TankSim.topY() - ray.Origin.Y) / dir.Y
+	local center = TankSim.center(tankK)
+	local topY = TankSim.topY(tankK)
+	local aimRadius = TankSim.radius(tankK) - 4
+	local t = (topY - ray.Origin.Y) / dir.Y
 	local hit = ray.Origin + dir * t
-	local flat = Vector3.new(hit.X - CENTER.X, 0, hit.Z - CENTER.Z)
-	if flat.Magnitude > AIM_RADIUS then
+	local flat = Vector3.new(hit.X - center.X, 0, hit.Z - center.Z)
+	if flat.Magnitude > aimRadius then
 		-- 少しはみ出しただけなら内側に寄せる
-		if flat.Magnitude > AIM_RADIUS + 12 then
+		if flat.Magnitude > aimRadius + 12 then
 			return nil
 		end
-		flat = flat.Unit * AIM_RADIUS
+		flat = flat.Unit * aimRadius
 	end
-	return Vector3.new(CENTER.X + flat.X, TankSim.topY(), CENTER.Z + flat.Z)
+	return Vector3.new(center.X + flat.X, topY, center.Z + flat.Z)
 end
 
 local function throwAt(point: Vector3)
@@ -186,6 +187,7 @@ local function updateGuide(point: Vector3)
 	lastGuide = os.clock()
 	local big = Hud.isGoldSelected()
 	local tracks = TankSim.simulate({
+		tank = tankK,
 		seed = snap.aimSeed,
 		x = point.X,
 		z = point.Z,
@@ -242,8 +244,12 @@ UserInputService.TouchTapInWorld:Connect(function(position, processedByUI)
 	end
 end)
 
-function AimController.setActive(on: boolean)
+-- tank: 立っているデッキの水槽の番号
+function AimController.setActive(on: boolean, tank: number?)
 	active = on
+	if tank then
+		tankK = tank
+	end
 	if not on then
 		aimPoint = nil
 		hideMarker()

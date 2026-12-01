@@ -16,34 +16,14 @@ require(script.Parent.AquariumView)
 require(script.Parent.NpcAnimator)
 local AimController = require(script.Parent.AimController)
 local Guide = require(script.Parent.Guide)
+local Music = require(script.Parent.Music)
 
 local player = Players.LocalPlayer
 local Remotes = ReplicatedStorage:WaitForChild("Remotes")
 local ActionFunction = Remotes:WaitForChild("Action") :: RemoteFunction
 
 local GOLD = Color3.fromRGB(255, 210, 60)
-local RING_COLOR = Color3.fromRGB(120, 230, 255)
-
--- ワープ直後に、カメラをキャラの後ろへ回して水槽の方を向ける。
--- カメラは自由視点（Custom）のままなので、このあとはマウス / 指で自由に動かせる
-local function faceTank()
-	local char = player.Character
-	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
-	local cam = workspace.CurrentCamera
-	if not root or cam.CameraType ~= Enum.CameraType.Custom then
-		return
-	end
-	local center = Config.Tank.Center
-	local toTank = Vector3.new(center.X - root.Position.X, 0, center.Z - root.Position.Z)
-	if toTank.Magnitude < 0.1 then
-		return
-	end
-	toTank = toTank.Unit
-	local camPos = root.Position - toTank * 14 + Vector3.new(0, 5, 0)
-	cam.CFrame = CFrame.lookAt(camPos, root.Position + toTank * 20 + Vector3.new(0, 4, 0))
-end
-
-local lastOwnLaunch = 0
+local RING_COLOR = Config.Tanks[1].Plates[2].color -- まわりの皿の色（ピンク）
 
 -- ===== サーバーからの知らせ =====
 
@@ -60,6 +40,13 @@ end
 
 (Remotes:WaitForChild("Sync") :: RemoteEvent).OnClientEvent:Connect(onSync);
 
+Hud.onMusicToggle(Music.setEnabled)
+
+-- 自分のコインが着地したらポチャン
+TankView.onOwnLanding(function(pos)
+	Effects.playAt("Plop", pos)
+end);
+
 (Remotes:WaitForChild("Notify") :: RemoteEvent).OnClientEvent:Connect(function(text)
 	Hud.toast(text, GOLD)
 	Effects.arpeggio()
@@ -68,12 +55,6 @@ end);
 
 (Remotes:WaitForChild("CoinLaunched") :: RemoteEvent).OnClientEvent:Connect(function(payload)
 	TankView.addCoin(payload)
-	if payload.ownerId == player.UserId and os.clock() - lastOwnLaunch > 1 then
-		lastOwnLaunch = os.clock()
-		Effects.play("Warp", 1.2)
-		-- ワープしたら一度だけカメラを水槽の方へ向ける（そのあとは自由に動かせる）
-		task.delay(Config.WarpDelay + 0.15, faceTank)
-	end
 end);
 
 (Remotes:WaitForChild("CoinLanded") :: RemoteEvent).OnClientEvent:Connect(function(data)
@@ -104,6 +85,7 @@ end);
 		if mine then
 			Hud.popup("+" .. Format.number(data.amount) .. " PRIZE COINS!" .. multText, RING_COLOR, 70)
 			Effects.arpeggio()
+			Effects.coinShower(Config.Audio.ShowerClinks // 2, Config.Audio.ShowerSeconds * 0.6)
 			Effects.shake(Config.Shake.Throw)
 		end
 		return
@@ -131,8 +113,9 @@ end);
 				Hud.popup("JACKPOT LEGEND title unlocked!", Color3.fromRGB(255, 150, 255), 60)
 			end)
 		end
-		Effects.arpeggio()
-		task.delay(0.35, Effects.arpeggio)
+		Effects.fanfare()
+		Effects.coinShower(Config.Audio.ShowerClinks, Config.Audio.ShowerSeconds)
+		task.delay(0.8, Effects.coinShower, Config.Audio.ShowerClinks, Config.Audio.ShowerSeconds)
 		Effects.shake(Config.Shake.Jackpot)
 		Effects.flash(GOLD, 0.6)
 		Effects.kickFov(12)
@@ -150,25 +133,56 @@ end)
 -- ===== 地上 / デッキ の切り替え =====
 
 local currentMode = ""
+local currentDeck = 0
+local currentTank = 0
 
 RunService.Heartbeat:Connect(function()
 	local char = player.Character
 	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
-	local onDeck = root ~= nil and root.Position.Y > TankSim.topY() - 3
-	local newMode = if onDeck then "deck" else "floor"
-	if newMode ~= currentMode then
+	if not root then
+		return
+	end
+	-- いちばん近い水槽（画面上の JACKPOT 表示はこの水槽のもの）
+	local nearest = TankSim.nearest(root.Position)
+	if nearest ~= currentTank then
+		currentTank = nearest
+		Hud.setTank(nearest)
+	end
+	-- どれかのデッキの上にいるか
+	local deck = TankSim.deckAt(root.Position)
+	local newMode = if deck then "deck" else "floor"
+	if newMode ~= currentMode or (deck or 0) ~= currentDeck then
 		currentMode = newMode
+		currentDeck = deck or 0
 		Hud.setMode(newMode)
-		AimController.setActive(newMode == "deck")
-		Guide.setOnDeck(newMode == "deck")
+		AimController.setActive(deck ~= nil, deck)
+		Guide.setOnDeck(deck ~= nil)
 	end
 end)
 
--- 沈んでいる自分のコインの「あと何 m・何秒」を画面右に出す
+-- 沈んでいる自分のコインの「あと何 m・何秒」を画面右に出す。
+-- 着地 3 秒前からは 1 秒ごとにピッと鳴らす。BGM の盛り上がりもここで決める
+local lastCountdown = -1
 task.spawn(function()
 	while true do
 		task.wait(0.15)
-		Hud.setCoinTracker(TankView.myCoins())
+		local list = TankView.myCoins()
+		Hud.setCoinTracker(list)
+		local first = list[1]
+		if first and first.eta <= Config.Audio.CountdownSeconds and first.eta > 0 then
+			local sec = math.ceil(first.eta)
+			if sec ~= lastCountdown then
+				lastCountdown = sec
+				Effects.play("Countdown", 1 + (Config.Audio.CountdownSeconds - sec) * 0.25)
+			end
+		elseif not first then
+			lastCountdown = -1
+		end
+		-- BGM: 自分のコインが沈んでいる → 2 / デッキにいる → 1 / それ以外 → 0
+		Music.setExcitement(if first then 2 elseif currentDeck ~= 0 then 1 else 0)
+		-- いちばん近い水槽がフィーバー中なら、BGM のアルペジオが倍速になる
+		local feverValue = ReplicatedStorage.State:FindFirstChild("Fever" .. math.max(currentTank, 1))
+		Music.setFever(feverValue ~= nil and workspace:GetServerTimeNow() < (feverValue :: NumberValue).Value)
 	end
 end)
 

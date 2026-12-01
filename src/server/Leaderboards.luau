@@ -23,7 +23,7 @@ local Format = require(ReplicatedStorage.Shared.Format)
 
 local Leaderboards = {}
 
-type RecentEntry = { id: string, name: string, amount: number, t: number }
+type RecentEntry = { id: string, name: string, amount: number, t: number, tank: string? }
 
 local IS_STUDIO = RunService:IsStudio()
 local world: any = nil
@@ -88,7 +88,7 @@ local function drawRecent()
 		line(
 			frame,
 			i,
-			string.format("%s  +%s  (%s)", e.name, Format.number(e.amount), ago(now - e.t)),
+			string.format("%s  +%s  %s (%s)", e.name, Format.number(e.amount), e.tank or "", ago(now - e.t)),
 			if i == 1 then Color3.fromRGB(255, 220, 120) else Color3.fromRGB(220, 240, 255),
 			rows
 		)
@@ -171,7 +171,7 @@ local function refreshBest()
 end
 
 -- 当たったときに呼ぶ。jackpot = 中央の皿で総取りしたか
-function Leaderboards.recordWin(player: Player, amount: number, jackpot: boolean)
+function Leaderboards.recordWin(player: Player, amount: number, jackpot: boolean, tankName: string?)
 	nameCache[player.UserId] = player.Name
 	local uid = player.UserId
 
@@ -200,7 +200,13 @@ function Leaderboards.recordWin(player: Player, amount: number, jackpot: boolean
 	end
 
 	if jackpot then
-		local entry: RecentEntry = { id = HttpService:GenerateGUID(false), name = player.Name, amount = amount, t = os.time() }
+		local entry: RecentEntry = {
+			id = HttpService:GenerateGUID(false),
+			name = player.Name,
+			amount = amount,
+			t = os.time(),
+			tank = tankName,
+		}
 		addRecent(entry)
 		task.spawn(function()
 			pcall(function()
@@ -223,7 +229,13 @@ function Leaderboards.init(w)
 					return HttpService:JSONDecode(message.Data)
 				end)
 				if okDecode and type(e) == "table" and type(e.id) == "string" and type(e.name) == "string" then
-					addRecent({ id = e.id, name = e.name, amount = tonumber(e.amount) or 0, t = tonumber(e.t) or os.time() })
+					addRecent({
+						id = e.id,
+						name = e.name,
+						amount = tonumber(e.amount) or 0,
+						t = tonumber(e.t) or os.time(),
+						tank = if type(e.tank) == "string" then e.tank else nil,
+					})
 				end
 			end)
 		end)

@@ -43,17 +43,12 @@ CoinService.onCoinEvent(function(player, kind, n)
 	Missions.add(player, kind, n)
 end)
 CoinService.onWin(function(info)
-	Leaderboards.recordWin(info.player, info.amount, info.plate.takeAll == true)
+	Leaderboards.recordWin(info.player, info.amount, info.plate.takeAll == true, TankSim.def(info.tank).name)
 	Missions.add(info.player, "plateWins", 1)
 	if info.plate.takeAll then
-		NpcService.cheer(TankSim.platePos(1, workspace:GetServerTimeNow()))
+		NpcService.cheer(TankSim.center(info.tank))
 	end
 end)
-
-local CENTER = Config.Tank.Center
--- デッキから戻ったときに立つ場所（水槽の正面）
-local floorArrivePos = Vector3.new(CENTER.X, 4, CENTER.Z + Config.Lobby.ViewRadius)
-local FLOOR_ARRIVE = CFrame.lookAt(floorArrivePos, Vector3.new(CENTER.X, floorArrivePos.Y, CENTER.Z))
 
 -- ===== ワープ =====
 
@@ -68,12 +63,23 @@ local function teleport(player: Player, cf: CFrame)
 	char:PivotTo(cf + cf:VectorToWorldSpace(jitter))
 end
 
-local function toDeck(player: Player)
-	teleport(player, world.deckArrive)
+local function rootOf(player: Player): BasePart?
+	local char = player.Character
+	return char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
 end
 
-local function toFloor(player: Player)
-	teleport(player, FLOOR_ARRIVE)
+-- 水槽 k のデッキへ（k を省くと、いちばん近い水槽）
+local function toDeck(player: Player, k: number?)
+	local root = rootOf(player)
+	local tank = k or (if root then TankSim.nearest(root.Position) else 1)
+	teleport(player, world.tanks[tank].deckArrive)
+end
+
+-- いまいるデッキ（またはいちばん近い水槽）の地上の観覧位置へ
+local function toFloor(player: Player, k: number?)
+	local root = rootOf(player)
+	local tank = k or (if root then (TankSim.deckAt(root.Position) or TankSim.nearest(root.Position)) else 1)
+	teleport(player, world.tanks[tank].floorArrive)
 end
 
 local padCooldown: { [Player]: number } = {}
@@ -103,23 +109,31 @@ local function hookPad(padPart: BasePart, action: (Player) -> ())
 	end)
 end
 
-hookPad(world.upPad, toDeck)
-hookPad(world.downPad, toFloor)
+for k, tank in world.tanks do
+	hookPad(tank.upPad, function(player)
+		toDeck(player, k)
+	end)
+	hookPad(tank.downPad, function(player)
+		toFloor(player, k)
+	end)
+end
 
 -- 水槽の真上に入り込んだ人はデッキへ戻す（見えない壁をすり抜けたときの保険）
 task.spawn(function()
-	local topY = TankSim.topY()
-	local limit = Config.Deck.InnerRadius - 1
 	while true do
 		task.wait(0.5)
 		for _, player in Players:GetPlayers() do
-			local char = player.Character
-			local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+			local root = rootOf(player)
 			if root then
 				local p = root.Position
-				local r = Vector2.new(p.X - CENTER.X, p.Z - CENTER.Z).Magnitude
-				if r < limit and p.Y > topY - 10 then
-					toDeck(player)
+				for k = 1, TankSim.count() do
+					local c = TankSim.center(k)
+					local inner = TankSim.deckRadii(k)
+					local r = Vector2.new(p.X - c.X, p.Z - c.Z).Magnitude
+					if r < inner - 1 and p.Y > TankSim.topY(k) - 10 then
+						toDeck(player, k)
+						break
+					end
 				end
 			end
 		end
@@ -204,8 +218,8 @@ local handlers: { [string]: (Player, any, any, any) -> (boolean, string?) } = {
 	rebirth = function(player)
 		return Rewards.rebirth(player)
 	end,
-	buy = function(player, category, key)
-		return ShopService.buy(player, category, key)
+	buy = function(player, category, key, tank)
+		return ShopService.buy(player, category, key, tank)
 	end,
 	equip = function(player, key)
 		return ShopService.equip(player, key)

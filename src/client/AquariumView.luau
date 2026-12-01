@@ -17,8 +17,11 @@ local AquariumValue = ReplicatedStorage:WaitForChild("State"):WaitForChild("Aqua
 
 local AquariumView = {}
 
-local TANK = Config.Tank
-local CENTER = TANK.Center
+-- 魚・オブジェの放流先の水槽（古いデータで tank が無いものはメインの水槽）
+local function tankOf(entry: any): number
+	local k = tonumber(entry.tank) or 1
+	return if Config.Tanks[k] then k else 1
+end
 local SWIM = Config.FishSwim
 
 local folder = Instance.new("Folder")
@@ -87,6 +90,7 @@ type FishView = {
 	tail: Part,
 	fins: { { part: Part, offset: CFrame } },
 	size: number,
+	tank: number,
 	theta0: number,
 	speed: number,
 	radius: number,
@@ -165,9 +169,10 @@ local function buildFish(entry: any): FishView?
 		tail = tail,
 		fins = fins,
 		size = s,
+		tank = tankOf(entry),
 		theta0 = r01(1) * math.pi * 2,
 		speed = (SWIM.SpeedMin + (SWIM.SpeedMax - SWIM.SpeedMin) * r01(2)) * (if r01(3) < 0.5 then -1 else 1),
-		radius = 8 + (TANK.Radius - 16) * r01(4),
+		radius = 8 + (TankSim.radius(tankOf(entry)) - 16) * r01(4),
 		yMid = SWIM.MinY + (SWIM.MaxY - SWIM.MinY) * r01(5),
 		yAmp = 0.04 + 0.06 * r01(6),
 		phase = r01(7) * math.pi * 2,
@@ -175,10 +180,11 @@ local function buildFish(entry: any): FishView?
 end
 
 local function fishPos(v: FishView, t: number): Vector3
+	local c = TankSim.center(v.tank)
 	local theta = v.theta0 + v.speed * t
-	local r = math.clamp(v.radius + 4 * math.sin(t * 0.13 + v.phase), 6, TANK.Radius - 6)
+	local r = math.clamp(v.radius + 4 * math.sin(t * 0.13 + v.phase), 6, TankSim.radius(v.tank) - 6)
 	local frac = math.clamp(v.yMid + v.yAmp * math.sin(t * 0.07 + v.phase), SWIM.MinY, SWIM.MaxY)
-	return Vector3.new(CENTER.X + math.cos(theta) * r, TankSim.heightAt(frac), CENTER.Z + math.sin(theta) * r)
+	return Vector3.new(c.X + math.cos(theta) * r, TankSim.heightAt(v.tank, frac), c.Z + math.sin(theta) * r)
 end
 
 -- ===== 底のオブジェ =====
@@ -186,14 +192,12 @@ end
 type OrnamentView = { model: Model, tag: TextLabel, entry: any }
 local ornamentViews: { [string]: OrnamentView } = {}
 
-local function slotCFrame(slot: number): CFrame
+local function slotCFrame(slot: number, k: number): CFrame
+	local c = TankSim.center(k)
+	local ringR = TankSim.radius(k) * Config.OrnamentRingFrac
 	local a = (slot - 0.5) / Config.OrnamentSlots * math.pi * 2
-	local pos = Vector3.new(
-		CENTER.X + math.cos(a) * Config.OrnamentRingRadius,
-		TankSim.floorY(),
-		CENTER.Z + math.sin(a) * Config.OrnamentRingRadius
-	)
-	return CFrame.lookAt(pos, Vector3.new(CENTER.X, pos.Y, CENTER.Z))
+	local pos = Vector3.new(c.X + math.cos(a) * ringR, TankSim.floorY(k), c.Z + math.sin(a) * ringR)
+	return CFrame.lookAt(pos, Vector3.new(c.X, pos.Y, c.Z))
 end
 
 local function buildOrnament(entry: any): OrnamentView?
@@ -203,7 +207,7 @@ local function buildOrnament(entry: any): OrnamentView?
 	end
 	local model = Instance.new("Model")
 	model.Name = "Ornament_" .. entry.kind
-	local base = slotCFrame(tonumber(entry.slot) or 1)
+	local base = slotCFrame(tonumber(entry.slot) or 1, tankOf(entry))
 	local top = 6
 	local color = def.color
 

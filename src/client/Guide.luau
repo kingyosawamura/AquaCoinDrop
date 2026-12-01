@@ -53,13 +53,15 @@ local function sign(parent: BasePart, text: string): (BillboardGui, TextLabel)
 end
 
 -- パッドの上の看板と、道しるべの行き先
-local padAnchor = anchorPart("ACD_GuidePad", Config.Lobby.UpPad + Vector3.new(0, 1.5, 0))
+-- 道しるべは地面すれすれだと地面と重なってちらつくので、胸の高さに浮かせる
+local padAnchor = anchorPart("ACD_GuidePad", Config.Tanks[1].UpPad + Vector3.new(0, 4, 0))
 local padSign = sign(padAnchor, "▼ GO UP HERE ▼")
 local padAttachment = Instance.new("Attachment")
 padAttachment.Parent = padAnchor
 
 -- 水面の上の看板
-local waterAnchor = anchorPart("ACD_GuideWater", Vector3.new(Config.Tank.Center.X, TankSim.topY() + 10, Config.Tank.Center.Z))
+local main = TankSim.center(1)
+local waterAnchor = anchorPart("ACD_GuideWater", Vector3.new(main.X, TankSim.topY(1) + 10, main.Z))
 local waterSign = sign(waterAnchor, "CLICK THE WATER! ▼")
 
 -- 道しるべ（キャラの足元 → パッド）
@@ -83,7 +85,7 @@ local function hookCharacter(char: Model)
 	if root then
 		local a = Instance.new("Attachment")
 		a.Name = "ACD_GuideFoot"
-		a.Position = Vector3.new(0, -2.5, 0)
+		a.Position = Vector3.new(0, 1, 0)
 		a.Parent = root
 		footAttachment = a
 		beam.Attachment0 = a
@@ -113,7 +115,7 @@ RunService.RenderStepped:Connect(function()
 		-- ふわふわ点滅・上下に揺れる
 		local pulse = 0.5 + 0.5 * math.sin(os.clock() * 5)
 		beam.Transparency = NumberSequence.new(0.1 + 0.4 * pulse, 0.6)
-		padSign.StudsOffset = Vector3.new(0, 4 + math.sin(os.clock() * 3), 0)
+		padSign.StudsOffset = Vector3.new(0, 2 + math.sin(os.clock() * 3), 0)
 		waterSign.StudsOffset = Vector3.new(0, math.sin(os.clock() * 3), 0)
 	end
 end)

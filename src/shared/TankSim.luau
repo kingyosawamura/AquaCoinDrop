@@ -1,5 +1,6 @@
 --[[
-	TankSim: 水槽の中の動きを計算する（サーバー・クライアント共通）。
+	TankSim: 水槽の中の動きと、水槽まわりの寸法を計算する（サーバー・クライアント共通）。
+	水槽は Config.Tanks に並んでいて、関数はすべて水槽の番号 k（1, 2, 3）を受け取る。
 
 	■ 全員に同じ動きを見せるしくみ
 	  - 皿・水流リング・分裂プリズムの位置は「サーバー時刻（workspace:GetServerTimeNow()）だけで決まる式」。
@@ -21,11 +22,12 @@ export type Track = {
 	points: { Vector3 },
 	land: number, -- 投げた時刻から着地までの秒数
 	landPos: Vector3,
-	plate: number?, -- 入った皿（Config.Plates の番号）。nil = ハズレ
+	plate: number?, -- 入った皿（その水槽の Plates の番号）。nil = ハズレ
 	events: { TrackEvent },
 }
 
 export type Spec = {
+	tank: number, -- 水槽の番号
 	seed: number,
 	x: number,
 	z: number,
@@ -33,76 +35,116 @@ export type Spec = {
 	big: boolean,
 }
 
-local TANK = Config.Tank
 local COIN = Config.Coin
-local CENTER = TANK.Center
-local FLOOR_Y = CENTER.Y + TANK.FloorY
-local TOP_Y = FLOOR_Y + TANK.Height
 -- サーバー時刻は 17 億秒くらいの大きな数なので、sin の計算前に引いて小さくする
 local EPOCH = 1.7e9
 
-function TankSim.floorY(): number
-	return FLOOR_Y
+-- ===== 水槽の寸法 =====
+
+function TankSim.count(): number
+	return #Config.Tanks
 end
 
-function TankSim.topY(): number
-	return TOP_Y
+function TankSim.def(k: number): any
+	return Config.Tanks[k]
 end
 
-function TankSim.heightAt(fraction: number): number
-	return FLOOR_Y + TANK.Height * fraction
+function TankSim.center(k: number): Vector3
+	return Config.Tanks[k].Center
+end
+
+function TankSim.radius(k: number): number
+	return Config.Tanks[k].Radius
+end
+
+function TankSim.floorY(k: number): number
+	return Config.Tanks[k].Center.Y + Config.Tank.FloorY
+end
+
+function TankSim.topY(k: number): number
+	return TankSim.floorY(k) + Config.Tanks[k].Height
+end
+
+function TankSim.heightAt(k: number, fraction: number): number
+	return TankSim.floorY(k) + Config.Tanks[k].Height * fraction
+end
+
+-- デッキの内側・外側の半径
+function TankSim.deckRadii(k: number): (number, number)
+	local inner = Config.Tanks[k].Radius + Config.Deck.Gap
+	return inner, inner + Config.Deck.Width
+end
+
+-- らせん階段の内側・外側の半径（デッキの外側にぴったりつながる）
+function TankSim.stairRadii(k: number): (number, number)
+	local _, deckOuter = TankSim.deckRadii(k)
+	local inner = deckOuter + 0.2
+	return inner, inner + Config.Stairs.Width
+end
+
+-- 地上の観覧位置（らせん階段の外側）
+function TankSim.viewRadius(k: number): number
+	local _, stairOuter = TankSim.stairRadii(k)
+	return stairOuter + Config.Stairs.ViewGap
+end
+
+-- 水平方向で、いちばん近い水槽の番号と、その中心からの距離
+function TankSim.nearest(pos: Vector3): (number, number)
+	local best, bestDist = 1, math.huge
+	for k, t in Config.Tanks do
+		local d = Vector2.new(pos.X - t.Center.X, pos.Z - t.Center.Z).Magnitude
+		if d < bestDist then
+			best, bestDist = k, d
+		end
+	end
+	return best, bestDist
+end
+
+-- その位置が水槽 k のデッキの上か
+function TankSim.onDeck(k: number, pos: Vector3): boolean
+	local c = TankSim.center(k)
+	local r = Vector2.new(pos.X - c.X, pos.Z - c.Z).Magnitude
+	local inner, outer = TankSim.deckRadii(k)
+	return pos.Y > TankSim.topY(k) - 2 and r > inner - 3 and r < outer + 3
+end
+
+-- いまいるデッキの水槽の番号（デッキにいなければ nil）
+function TankSim.deckAt(pos: Vector3): number?
+	for k in Config.Tanks do
+		if TankSim.onDeck(k, pos) then
+			return k
+		end
+	end
+	return nil
 end
 
 function TankSim.coinRadius(big: boolean): number
 	return COIN.Diameter / 2 * (if big then COIN.BigScale else 1)
 end
 
--- 整数ハッシュ（0〜1）。sin を使わないので、どの端末でも必ず同じ結果になる
-local function hash01(n: number): number
-	local x = (math.abs(math.floor(n)) * 48271 + 11) % 2147483647
-	x = (x * 48271) % 2147483647
-	return x / 2147483647
-end
-
 -- ===== 皿 =====
 
--- 戻り値: 見えているか, フェード（0〜1。出入りのアニメ用）
-function TankSim.plateVisible(i: number, t: number): (boolean, number)
-	local p = Config.Plates[i]
-	if not p.cycleSeconds then
-		return true, 1
-	end
-	local cycleSeconds = p.cycleSeconds :: number
-	local visibleSeconds = p.visibleSeconds :: number
-	local cycle = math.floor(t / cycleSeconds)
-	if hash01(cycle + i * 1000) >= (p.chance :: number) then
-		return false, 0
-	end
-	local phase = t - cycle * cycleSeconds
-	if phase > visibleSeconds then
-		return false, 0
-	end
-	local fade = math.clamp(math.min(phase, visibleSeconds - phase) / 1.5, 0, 1)
-	return true, fade
+function TankSim.plates(k: number): { any }
+	return Config.Tanks[k].Plates
 end
 
-function TankSim.platePos(i: number, t: number): Vector3
-	local p = Config.Plates[i]
+function TankSim.platePos(k: number, i: number, t: number): Vector3
+	local c = TankSim.center(k)
+	local p = Config.Tanks[k].Plates[i]
 	local a = p.orbitSpeed * (t - EPOCH) + p.orbitPhase
-	return Vector3.new(CENTER.X + math.cos(a) * p.orbit, FLOOR_Y + Config.PlateHover, CENTER.Z + math.sin(a) * p.orbit)
+	return Vector3.new(c.X + math.cos(a) * p.orbit, TankSim.floorY(k) + Config.PlateHover, c.Z + math.sin(a) * p.orbit)
 end
 
 -- 位置 pos に半径 coinR のコインが着地したとき、どの皿に入ったか（重なっていたら総取りの皿を優先）
-function TankSim.plateAt(t: number, pos: Vector3, coinR: number): number?
+function TankSim.plateAt(k: number, t: number, pos: Vector3, coinR: number): number?
+	local plates = Config.Tanks[k].Plates
 	local best: number? = nil
-	for i, p in Config.Plates do
-		if TankSim.plateVisible(i, t) then
-			local c = TankSim.platePos(i, t)
-			local dist = Vector2.new(pos.X - c.X, pos.Z - c.Z).Magnitude
-			if dist <= p.radius + coinR * COIN.HitFactor then
-				if best == nil or (p.takeAll and not Config.Plates[best].takeAll) then
-					best = i
-				end
+	for i, p in plates do
+		local c = TankSim.platePos(k, i, t)
+		local dist = Vector2.new(pos.X - c.X, pos.Z - c.Z).Magnitude
+		if dist <= p.radius + coinR * COIN.HitFactor then
+			if best == nil or (p.takeAll and not plates[best].takeAll) then
+				best = i
 			end
 		end
 	end
@@ -110,46 +152,46 @@ function TankSim.plateAt(t: number, pos: Vector3, coinR: number): number?
 end
 
 -- いちばん近い皿のふちまでの距離（入った判定の外側を測る。「SO CLOSE!」用）
-function TankSim.nearestPlateGap(t: number, pos: Vector3, coinR: number): number
+function TankSim.nearestPlateGap(k: number, t: number, pos: Vector3, coinR: number): number
 	local best = math.huge
-	for i, p in Config.Plates do
-		if TankSim.plateVisible(i, t) then
-			local c = TankSim.platePos(i, t)
-			local dist = Vector2.new(pos.X - c.X, pos.Z - c.Z).Magnitude
-			best = math.min(best, dist - (p.radius + coinR * COIN.HitFactor))
-		end
+	for i, p in Config.Tanks[k].Plates do
+		local c = TankSim.platePos(k, i, t)
+		local dist = Vector2.new(pos.X - c.X, pos.Z - c.Z).Magnitude
+		best = math.min(best, dist - (p.radius + coinR * COIN.HitFactor))
 	end
 	return best
 end
 
 -- ===== 水流リング =====
 
-local function ringAngle(i: number, t: number): number
-	local r = Config.Rings[i]
+local function ringAngle(k: number, i: number, t: number): number
+	local r = Config.Tanks[k].Rings[i]
 	return r.speed * (t - EPOCH) + r.phase
 end
 
-function TankSim.ringCenter(i: number, t: number): Vector3
-	local r = Config.Rings[i]
-	local a = ringAngle(i, t)
-	return Vector3.new(CENTER.X + r.orbit * math.cos(a), TankSim.heightAt(r.height), CENTER.Z + r.orbit * math.sin(a))
+function TankSim.ringCenter(k: number, i: number, t: number): Vector3
+	local c = TankSim.center(k)
+	local r = Config.Tanks[k].Rings[i]
+	local a = ringAngle(k, i, t)
+	return Vector3.new(c.X + r.orbit * math.cos(a), TankSim.heightAt(k, r.height), c.Z + r.orbit * math.sin(a))
 end
 
 -- リングが動いている向き（くぐったコインはこの向きに押し流される）
-function TankSim.ringFlow(i: number, t: number): Vector3
-	local r = Config.Rings[i]
-	local a = ringAngle(i, t)
+function TankSim.ringFlow(k: number, i: number, t: number): Vector3
+	local r = Config.Tanks[k].Rings[i]
+	local a = ringAngle(k, i, t)
 	local sign = if r.speed >= 0 then 1 else -1
 	return Vector3.new(-math.sin(a), 0, math.cos(a)) * sign
 end
 
 -- ===== 分裂プリズム =====
 
-function TankSim.prismCenter(i: number, t: number): Vector3
-	local p = Config.Prisms[i]
+function TankSim.prismCenter(k: number, i: number, t: number): Vector3
+	local c = TankSim.center(k)
+	local p = Config.Tanks[k].Prisms[i]
 	local a = math.rad(p.angle)
 	local offset = p.amp * math.sin(p.speed * (t - EPOCH) + p.phase)
-	return Vector3.new(CENTER.X + math.cos(a) * offset, TankSim.heightAt(p.height), CENTER.Z + math.sin(a) * offset)
+	return Vector3.new(c.X + math.cos(a) * offset, TankSim.heightAt(k, p.height), c.Z + math.sin(a) * offset)
 end
 
 -- ===== コインの軌道 =====
@@ -172,18 +214,14 @@ type CoinState = {
 	rng: Random,
 }
 
-local function horizontal(v: Vector3): Vector3
-	return Vector3.new(v.X - CENTER.X, 0, v.Z - CENTER.Z)
-end
-
 -- 水槽の壁の内側に押し戻す。戻り値: 押し戻した位置, 壁の外向きの向き（はみ出していなければ nil）
-local function clampInside(pos: Vector3, maxR: number): (Vector3, Vector3?)
-	local h = horizontal(pos)
+local function clampInside(center: Vector3, pos: Vector3, maxR: number): (Vector3, Vector3?)
+	local h = Vector3.new(pos.X - center.X, 0, pos.Z - center.Z)
 	if h.Magnitude <= maxR then
 		return pos, nil
 	end
 	local n = h.Unit
-	return Vector3.new(CENTER.X + n.X * maxR, pos.Y, CENTER.Z + n.Z * maxR), n
+	return Vector3.new(center.X + n.X * maxR, pos.Y, center.Z + n.Z * maxR), n
 end
 
 local function swayOffset(s: CoinState): Vector3
@@ -195,9 +233,23 @@ local function lerp(a: number, b: number, f: number): number
 	return a + (b - a) * f
 end
 
+local function maxRadius(k: number, big: boolean): number
+	return Config.Tanks[k].Radius - COIN.WallMargin - TankSim.coinRadius(big)
+end
+
+-- 水面のこの位置に投げられるか（はみ出していたら内側に寄せた位置を返す）
+function TankSim.clampAim(k: number, x: number, z: number, big: boolean): (number, number)
+	local p = clampInside(TankSim.center(k), Vector3.new(x, 0, z), maxRadius(k, big))
+	return p.X, p.Z
+end
+
 local function newState(spec: Spec, rng: Random): CoinState
-	local coinR = TankSim.coinRadius(spec.big)
-	local start = clampInside(Vector3.new(spec.x, TOP_Y - COIN.EnterDepth, spec.z), TANK.Radius - COIN.WallMargin - coinR)
+	local k = spec.tank
+	local start = clampInside(
+		TankSim.center(k),
+		Vector3.new(spec.x, TankSim.topY(k) - COIN.EnterDepth, spec.z),
+		maxRadius(k, spec.big)
+	)
 	local driftAngle = rng:NextNumber() * math.pi * 2
 	return {
 		t = 0,
@@ -228,13 +280,17 @@ end
 
 -- 1 枚のコインを着地まで進める。分裂したら子コインを queue に積む
 local function runTrack(s: CoinState, spec: Spec, queue: { CoinState }, splitSeed: number): Track
+	local k = spec.tank
+	local tank = Config.Tanks[k]
+	local center = tank.Center
 	local coinR = TankSim.coinRadius(spec.big)
-	local maxR = TANK.Radius - COIN.WallMargin - coinR
+	local maxR = maxRadius(k, spec.big)
 	local dt = COIN.SimStep
-	local landY = FLOOR_Y + COIN.Thickness / 2
+	local landY = TankSim.floorY(k) + COIN.Thickness / 2
+	local maxSeconds = COIN.MaxSimSeconds * math.max(1, tank.Height / 300)
 
 	local startT = s.t
-	local actual = clampInside(s.base + swayOffset(s), maxR)
+	local actual = clampInside(center, s.base + swayOffset(s), maxR)
 	local points = { actual }
 	local events: { TrackEvent } = {}
 	local step = 0
@@ -255,7 +311,7 @@ local function runTrack(s: CoinState, spec: Spec, queue: { CoinState }, splitSee
 		-- 横に流れる
 		local flat = s.base + (s.drift + s.push) * dt
 		s.push *= math.exp(-dt / Config.RingPushDecay)
-		local clamped, wall = clampInside(Vector3.new(flat.X, y, flat.Z), maxR)
+		local clamped, wall = clampInside(center, Vector3.new(flat.X, y, flat.Z), maxR)
 		s.base = clamped
 		if wall then
 			-- 壁に当たったら跳ね返る
@@ -270,17 +326,17 @@ local function runTrack(s: CoinState, spec: Spec, queue: { CoinState }, splitSee
 		end
 		s.swayAngle += s.swaySpin * dt
 
-		actual = clampInside(s.base + swayOffset(s), maxR)
+		actual = clampInside(center, s.base + swayOffset(s), maxR)
 		local now = spec.t0 + s.t
 
 		-- 水流リング: 輪の高さを上から下へ通り過ぎた瞬間に、輪の内側にいたら押し流される
-		for i, ring in Config.Rings do
-			local ringY = TankSim.heightAt(ring.height)
+		for i, ring in tank.Rings do
+			local ringY = TankSim.heightAt(k, ring.height)
 			if not s.ringsUsed[i] and prev.Y > ringY and actual.Y <= ringY then
-				local c = TankSim.ringCenter(i, now)
+				local c = TankSim.ringCenter(k, i, now)
 				if Vector2.new(actual.X - c.X, actual.Z - c.Z).Magnitude <= ring.radius then
 					s.ringsUsed[i] = true
-					s.push = TankSim.ringFlow(i, now) * ring.push
+					s.push = TankSim.ringFlow(k, i, now) * ring.push
 					s.slowTimer = Config.RingSlowSeconds
 					table.insert(events, { kind = "ring", t = s.t, index = i })
 				end
@@ -289,10 +345,10 @@ local function runTrack(s: CoinState, spec: Spec, queue: { CoinState }, splitSee
 
 		-- 分裂プリズム
 		if s.canSplit then
-			for i, prism in Config.Prisms do
-				local prismY = TankSim.heightAt(prism.height)
+			for i, prism in tank.Prisms do
+				local prismY = TankSim.heightAt(k, prism.height)
 				if prev.Y > prismY and actual.Y <= prismY then
-					local c = TankSim.prismCenter(i, now)
+					local c = TankSim.prismCenter(k, i, now)
 					if Vector2.new(actual.X - c.X, actual.Z - c.Z).Magnitude <= prism.radius + coinR then
 						s.canSplit = false
 						local angle = s.rng:NextNumber() * math.pi * 2
@@ -310,10 +366,10 @@ local function runTrack(s: CoinState, spec: Spec, queue: { CoinState }, splitSee
 		end
 
 		-- 着地
-		if actual.Y <= landY or s.t - startT >= COIN.MaxSimSeconds then
+		if actual.Y <= landY or s.t - startT >= maxSeconds then
 			actual = Vector3.new(actual.X, landY, actual.Z)
 			table.insert(points, actual)
-			local plate = TankSim.plateAt(now, actual, coinR)
+			local plate = TankSim.plateAt(k, now, actual, coinR)
 			return {
 				start = startT,
 				dt = dt * COIN.SampleEvery,
@@ -363,12 +419,12 @@ function TankSim.sample(track: Track, tt: number): Vector3?
 		return pts[n - 1]:Lerp(pts[n], f)
 	end
 	local u = rel / track.dt
-	local k = math.floor(u)
-	local f = u - k
-	local p1 = pts[k + 1]
-	local p2 = pts[k + 2]
-	local p0 = pts[k] or p1
-	local p3 = pts[k + 3] or p2
+	local idx = math.floor(u)
+	local f = u - idx
+	local p1 = pts[idx + 1]
+	local p2 = pts[idx + 2]
+	local p0 = pts[idx] or p1
+	local p3 = pts[idx + 3] or p2
 	local f2 = f * f
 	local f3 = f2 * f
 	return 0.5

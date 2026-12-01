@@ -23,7 +23,6 @@ local CoinService = require(script.Parent.CoinService)
 local NpcService = {}
 
 local NPC = Config.Npc
-local CENTER = Config.Tank.Center
 local rng = Random.new()
 local npcs: { Model } = {}
 local world: any = nil
@@ -131,10 +130,13 @@ local function buildNpc(index: number): Model
 	return model
 end
 
+-- どれかの水槽のまわり（観覧位置から外側の帯）のランダムな地点
 local function randomFloorPoint(): Vector3
-	local r = NPC.AreaMin + (NPC.AreaMax - NPC.AreaMin) * rng:NextNumber()
+	local k = rng:NextInteger(1, TankSim.count())
+	local c = TankSim.center(k)
+	local r = TankSim.viewRadius(k) + rng:NextNumber() * NPC.AreaBand
 	local a = rng:NextNumber() * math.pi * 2
-	return Vector3.new(CENTER.X + math.cos(a) * r, 3, CENTER.Z + math.sin(a) * r)
+	return Vector3.new(c.X + math.cos(a) * r, 3, c.Z + math.sin(a) * r)
 end
 
 local function walkTo(hum: Humanoid, target: Vector3)
@@ -150,40 +152,48 @@ local function walkTo(hum: Humanoid, target: Vector3)
 	conn:Disconnect()
 end
 
-local function faceTank(model: Model)
+local function faceTank(model: Model, k: number)
+	local c = TankSim.center(k)
 	local root = model.PrimaryPart :: BasePart
 	local pos = root.Position
-	model:PivotTo(CFrame.lookAt(pos, Vector3.new(CENTER.X, pos.Y, CENTER.Z)))
+	model:PivotTo(CFrame.lookAt(pos, Vector3.new(c.X, pos.Y, c.Z)))
 end
 
--- 水槽のそばで見上げる
+-- いちばん近い水槽のそばで見上げる
 local function watchTank(model: Model, hum: Humanoid)
+	local root = model.PrimaryPart :: BasePart
+	local k = TankSim.nearest(root.Position)
+	local c = TankSim.center(k)
 	local a = rng:NextNumber() * math.pi * 2
-	local r = Config.Lobby.ViewRadius + rng:NextNumber() * 8
-	walkTo(hum, Vector3.new(CENTER.X + math.cos(a) * r, 3, CENTER.Z + math.sin(a) * r))
-	faceTank(model)
+	local r = TankSim.viewRadius(k) + rng:NextNumber() * 8
+	walkTo(hum, Vector3.new(c.X + math.cos(a) * r, 3, c.Z + math.sin(a) * r))
+	faceTank(model, k)
 	model:SetAttribute("LookUp", true)
 	task.wait(NPC.WatchMin + (NPC.WatchMax - NPC.WatchMin) * rng:NextNumber())
 	model:SetAttribute("LookUp", false)
 end
 
--- デッキへ上がって、見た目だけのコインを投げ、地上へ戻って見上げる
+-- いちばん近い水槽のデッキへ上がって、見た目だけのコインを投げ、地上へ戻って見上げる
 local function throwCoin(model: Model, hum: Humanoid)
-	walkTo(hum, world.upPad.Position + Vector3.new(rng:NextNumber() * 6 - 3, 2, rng:NextNumber() * 6 - 3))
+	local root = model.PrimaryPart :: BasePart
+	local k = TankSim.nearest(root.Position)
+	local c = TankSim.center(k)
+	walkTo(hum, world.tanks[k].upPad.Position + Vector3.new(rng:NextNumber() * 6 - 3, 2, rng:NextNumber() * 6 - 3))
 	local a = rng:NextNumber() * math.pi * 2
-	local mid = (Config.Deck.InnerRadius + Config.Deck.OuterRadius) / 2
-	local deckPos = Vector3.new(CENTER.X + math.cos(a) * mid, TankSim.topY() + 3, CENTER.Z + math.sin(a) * mid)
-	model:PivotTo(CFrame.lookAt(deckPos, Vector3.new(CENTER.X, deckPos.Y, CENTER.Z)))
+	local inner, outer = TankSim.deckRadii(k)
+	local mid = (inner + outer) / 2
+	local deckPos = Vector3.new(c.X + math.cos(a) * mid, TankSim.topY(k) + 3, c.Z + math.sin(a) * mid)
+	model:PivotTo(CFrame.lookAt(deckPos, Vector3.new(c.X, deckPos.Y, c.Z)))
 	task.wait(NPC.DeckStay * (0.5 + rng:NextNumber()))
 	model:SetAttribute("Throw", os.clock())
 	-- 水面の、自分の前あたりをねらう
-	local aimR = rng:NextNumber() * (Config.Tank.Radius - 10)
+	local aimR = rng:NextNumber() * (TankSim.radius(k) - 10)
 	local aimA = a + (rng:NextNumber() - 0.5) * 1.2
-	CoinService.npcThrow(CENTER.X + math.cos(aimA) * aimR, CENTER.Z + math.sin(aimA) * aimR)
-	task.wait(Config.WarpDelay)
-	local viewPos = Vector3.new(CENTER.X, 4, CENTER.Z)
-		+ Vector3.new(math.cos(a), 0, math.sin(a)) * (Config.Lobby.ViewRadius + rng:NextNumber() * 6)
-	model:PivotTo(CFrame.lookAt(viewPos, Vector3.new(CENTER.X, viewPos.Y, CENTER.Z)))
+	CoinService.npcThrow(k, c.X + math.cos(aimA) * aimR, c.Z + math.sin(aimA) * aimR)
+	task.wait(NPC.DeckStay)
+	local viewPos = Vector3.new(c.X, 4, c.Z)
+		+ Vector3.new(math.cos(a), 0, math.sin(a)) * (TankSim.viewRadius(k) + rng:NextNumber() * 6)
+	model:PivotTo(CFrame.lookAt(viewPos, Vector3.new(c.X, viewPos.Y, c.Z)))
 	model:SetAttribute("LookUp", true)
 	task.wait(NPC.WatchMin + (NPC.WatchMax - NPC.WatchMin) * rng:NextNumber())
 	model:SetAttribute("LookUp", false)

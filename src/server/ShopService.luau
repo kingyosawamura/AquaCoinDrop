@@ -6,6 +6,7 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Config = require(ReplicatedStorage.Shared.Config)
+local TankSim = require(ReplicatedStorage.Shared.TankSim)
 local PlayerData = require(script.Parent.PlayerData)
 local AquariumService = require(script.Parent.AquariumService)
 local Cosmetics = require(script.Parent.Cosmetics)
@@ -32,10 +33,13 @@ local function refund(player: Player, price: number)
 	end)
 end
 
-function ShopService.buy(player: Player, category: any, key: any): (boolean, string)
+-- tank: 魚・オブジェを入れる水槽の番号
+function ShopService.buy(player: Player, category: any, key: any, tank: any): (boolean, string)
 	if type(key) ~= "string" then
 		return false, "Invalid item"
 	end
+	local k = if type(tank) == "number" and Config.Tanks[tank] then tank else 1
+	local tankName = TankSim.def(k).name
 	if busy[player] then
 		return false, "Please wait..."
 	end
@@ -53,7 +57,7 @@ function ShopService.buy(player: Player, category: any, key: any): (boolean, str
 			return false, "Not enough Prize Coins"
 		end
 		busy[player] = true
-		local ok = AquariumService.addFish(player, key)
+		local ok = AquariumService.addFish(player, key, k)
 		busy[player] = nil
 		if not ok then
 			refund(player, def.price)
@@ -83,7 +87,7 @@ function ShopService.buy(player: Player, category: any, key: any): (boolean, str
 			Cosmetics.apply(player)
 			return true, "Fish Book complete! Title \"Aquarium Collector\" unlocked!"
 		end
-		return true, "Your " .. def.name .. " is swimming in the tank!"
+		return true, "Your " .. def.name .. " is swimming in " .. tankName .. "!"
 	elseif category == "ornament" then
 		local def = Config.Ornaments[key]
 		if not def then
@@ -93,13 +97,13 @@ function ShopService.buy(player: Player, category: any, key: any): (boolean, str
 			return false, "Not enough Prize Coins"
 		end
 		busy[player] = true
-		local ok, reason = AquariumService.addOrnament(player, key)
+		local ok, reason = AquariumService.addOrnament(player, key, k)
 		busy[player] = nil
 		if not ok then
 			refund(player, def.price)
 			return false, reason or "Try again"
 		end
-		return true, def.name .. " placed at the bottom of the tank!"
+		return true, def.name .. " placed at the bottom of " .. tankName .. "!"
 	elseif category == "cosmetic" then
 		local def = Config.Cosmetics[key]
 		if not def or def.price <= 0 then

@@ -5,7 +5,8 @@
 	  - 水槽の中身は DataStore の 1 つのキー（Config.AquariumKey）にまとめて保存する
 	  - 放流したら UpdateAsync で書き込み → MessagingService で他のサーバーへ「変わったよ」と知らせる
 	  - 知らせが届かなかったときのために、Config.AquariumPollInterval 秒ごとにも読み直す
-	  - 魚は最大 30 匹（超えたら古い順に消える）・72 時間で消える。オブジェは 24 時間・12 スロット
+	  - 魚・オブジェは放流先の水槽（tank = 水槽の番号）を持つ。古いデータで tank が無いものはメインの水槽（1）
+	  - 魚は水槽ごとに最大 30 匹（超えたら古い順に消える）・72 時間で消える。オブジェは水槽ごとに 12 スロット・24 時間
 	  - 中身は JSON にして ReplicatedStorage.State.Aquarium に置く → クライアントが魚を描いて泳がせる
 
 	■ 貢献者ボード
@@ -29,8 +30,8 @@ local AquariumValue = ReplicatedStorage:WaitForChild("State"):WaitForChild("Aqua
 
 local AquariumService = {}
 
-export type FishEntry = { id: string, uid: number, name: string, sp: string, t: number }
-export type OrnamentEntry = { id: string, uid: number, name: string, kind: string, slot: number, t: number }
+export type FishEntry = { id: string, uid: number, name: string, sp: string, t: number, tank: number? }
+export type OrnamentEntry = { id: string, uid: number, name: string, kind: string, slot: number, t: number, tank: number? }
 type TankState = { fish: { FishEntry }, orn: { OrnamentEntry } }
 
 local IS_STUDIO = RunService:IsStudio()
@@ -86,11 +87,21 @@ local function prune(s: TankState, now: number): boolean
 			changed = true
 		end
 	end
-	while #s.fish > Config.MaxFish do
-		table.remove(s.fish, 1) -- 古い魚から消える
-		changed = true
+	-- 水槽ごとに最大 MaxFish 匹（古い魚から消える）
+	local counts: { [number]: number } = {}
+	for i = #s.fish, 1, -1 do
+		local k = tonumber(s.fish[i].tank) or 1
+		counts[k] = (counts[k] or 0) + 1
+		if counts[k] > Config.MaxFish then
+			table.remove(s.fish, i)
+			changed = true
+		end
 	end
 	return changed
+end
+
+local function tankOf(entry: any): number
+	return tonumber(entry.tank) or 1
 end
 
 local function publishLocal()
@@ -280,19 +291,18 @@ end
 
 -- ===== 公開 API =====
 
-function AquariumService.addFish(player: Player, species: string): boolean
+function AquariumService.addFish(player: Player, species: string, tank: number): boolean
 	local entry: FishEntry = {
 		id = HttpService:GenerateGUID(false),
 		uid = player.UserId,
 		name = player.Name,
 		sp = species,
 		t = os.time(),
+		tank = tank,
 	}
 	local ok = mutate(function(s)
 		table.insert(s.fish, entry)
-		while #s.fish > Config.MaxFish do
-			table.remove(s.fish, 1)
-		end
+		prune(s, os.time()) -- その水槽の魚が多すぎたら古い順に消える
 		return true
 	end)
 	if ok then
@@ -303,14 +313,16 @@ function AquariumService.addFish(player: Player, species: string): boolean
 end
 
 -- 戻り値: 成功したか, 失敗理由
-function AquariumService.addOrnament(player: Player, kind: string): (boolean, string?)
+function AquariumService.addOrnament(player: Player, kind: string, tank: number): (boolean, string?)
 	local reason: string? = nil
 	local ok = mutate(function(s)
 		local used = {}
 		local earliest = math.huge
 		for _, o in s.orn do
-			used[o.slot] = true
-			earliest = math.min(earliest, (tonumber(o.t) or 0) + Config.OrnamentLifetime)
+			if tankOf(o) == tank then
+				used[o.slot] = true
+				earliest = math.min(earliest, (tonumber(o.t) or 0) + Config.OrnamentLifetime)
+			end
 		end
 		for slot = 1, Config.OrnamentSlots do
 			if not used[slot] then
@@ -321,6 +333,7 @@ function AquariumService.addOrnament(player: Player, kind: string): (boolean, st
 					kind = kind,
 					slot = slot,
 					t = os.time(),
+					tank = tank,
 				})
 				reason = nil
 				return true
