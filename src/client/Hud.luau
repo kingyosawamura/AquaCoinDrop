@@ -3,7 +3,7 @@
 	  - 上: JACKPOT 枚数
 	  - 左上: 投下コイン / 超巨大ゴールドコイン（使う・使わないの切り替え） / 景品コイン
 	  - 左: メニュー（デイリー / プレイ時間報酬 / 転生 / 景品交換所 / ストア）
-	  - 下: デッキへ / 地上へ / 観戦をやめる ボタン、デッキでの操作説明
+	  - 下: デッキへ / 地上へ ボタン、デッキでの操作説明
 	  - お知らせ（トースト）・大きな文字（ポップアップ）・他プレイヤーの当たり速報（バナー）
 ]]
 
@@ -399,19 +399,8 @@ local mainButton = button({
 	Parent = bottomBar,
 }, THEME.Cyan)
 
-local exitCamCallback: (() -> ())? = nil
-
-function Hud.onExitCam(cb: () -> ())
-	exitCamCallback = cb
-end
-
 mainButton.Activated:Connect(function()
-	if mode == "cam" then
-		Effects.play("Click")
-		if exitCamCallback then
-			exitCamCallback()
-		end
-	elseif mode == "deck" then
+	if mode == "deck" then
 		Effects.play("Warp")
 		ActionFunction:InvokeServer("toFloor")
 	else
@@ -428,11 +417,6 @@ function Hud.setMode(newMode: string)
 		mainButton.Text = "GO DOWN"
 		setButtonColor(mainButton, THEME.Pink)
 		mainButton.Size = UDim2.fromOffset(200, 50)
-	elseif newMode == "cam" then
-		hintLabel.Text = "Watching your coin... (move to look around)"
-		mainButton.Text = "STOP WATCHING"
-		setButtonColor(mainButton, THEME.Grey)
-		mainButton.Size = UDim2.fromOffset(220, 50)
 	else
 		hintLabel.Text = "Go up to the deck and drop a coin into the tank!"
 		mainButton.Text = "GO TO DECK"

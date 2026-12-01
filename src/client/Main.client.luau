@@ -14,7 +14,6 @@ local Hud = require(script.Parent.Hud)
 local TankView = require(script.Parent.TankView)
 require(script.Parent.AquariumView)
 local AimController = require(script.Parent.AimController)
-local CoinCam = require(script.Parent.CoinCam)
 
 local player = Players.LocalPlayer
 local Remotes = ReplicatedStorage:WaitForChild("Remotes")
@@ -27,7 +26,24 @@ local PLATE_COLORS = {
 	rainbow = Color3.fromRGB(255, 120, 230),
 }
 
-Hud.onExitCam(CoinCam.stop)
+-- ワープ直後に、カメラをキャラの後ろへ回して水槽の方を向ける。
+-- カメラは自由視点（Custom）のままなので、このあとはマウス / 指で自由に動かせる
+local function faceTank()
+	local char = player.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local cam = workspace.CurrentCamera
+	if not root or cam.CameraType ~= Enum.CameraType.Custom then
+		return
+	end
+	local center = Config.Tank.Center
+	local toTank = Vector3.new(center.X - root.Position.X, 0, center.Z - root.Position.Z)
+	if toTank.Magnitude < 0.1 then
+		return
+	end
+	toTank = toTank.Unit
+	local camPos = root.Position - toTank * 14 + Vector3.new(0, 5, 0)
+	cam.CFrame = CFrame.lookAt(camPos, root.Position + toTank * 20 + Vector3.new(0, 4, 0))
+end
 
 -- ===== サーバーからの知らせ =====
 
@@ -53,10 +69,8 @@ end);
 	TankView.addCoin(payload)
 	if payload.ownerId == player.UserId then
 		Effects.play("Warp", 1.2)
-		-- ワープしたら自分のコインを見上げるカメラにする
-		task.delay(Config.WarpDelay + 0.15, function()
-			CoinCam.start(payload.id)
-		end)
+		-- ワープしたら一度だけカメラを水槽の方へ向ける（そのあとは自由に動かせる）
+		task.delay(Config.WarpDelay + 0.15, faceTank)
 	end
 end);
 
@@ -115,7 +129,7 @@ end);
 	end
 end)
 
--- ===== 地上 / デッキ / 観戦 の切り替え =====
+-- ===== 地上 / デッキ の切り替え =====
 
 local currentMode = ""
 
@@ -123,7 +137,7 @@ RunService.Heartbeat:Connect(function()
 	local char = player.Character
 	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
 	local onDeck = root ~= nil and root.Position.Y > TankSim.topY() - 3
-	local newMode = if CoinCam.isWatching() then "cam" elseif onDeck then "deck" else "floor"
+	local newMode = if onDeck then "deck" else "floor"
 	if newMode ~= currentMode then
 		currentMode = newMode
 		Hud.setMode(newMode)

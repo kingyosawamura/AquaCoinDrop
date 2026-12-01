@@ -201,28 +201,6 @@ function TankView.addCoin(payload: any)
 	coins[payload.id] = view
 end
 
--- コインカメラ用: いま見るべき位置（まだ沈んでいるコイン → なければ着地点）
-function TankView.coinFocus(id: number): (Vector3?, boolean)
-	local view = coins[id]
-	if not view then
-		return nil, true
-	end
-	local tt = workspace:GetServerTimeNow() - view.payload.t0
-	local best: Vector3? = nil
-	for _, tv in view.tracks do
-		local pos = TankSim.sample(tv.data, tt)
-		if pos and not tv.landed then
-			if best == nil or pos.Y < best.Y then
-				best = pos
-			end
-		end
-	end
-	if best then
-		return best, false
-	end
-	return view.tracks[1].data.landPos, true
-end
-
 local function onEvent(view: CoinView, ev: any, pos: Vector3)
 	if ev.kind == "ring" then
 		local color = Config.Rings[ev.index].color
@@ -279,8 +257,7 @@ local function updateCoins(now: number)
 				end
 			end
 		end
-		-- 着地してからしばらくはカメラ用に残しておく
-		if view.remaining <= 0 and tt > view.tracks[1].data.land + Config.CoinCam.LingerSeconds + 2 then
+		if view.remaining <= 0 then
 			coins[id] = nil
 		end
 	end

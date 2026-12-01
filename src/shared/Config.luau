@@ -277,10 +277,4 @@ Config.Shake = {
 	NearJackpot = 0.35,
 }
 
-Config.CoinCam = {
-	Distance = 0, -- 0 = キャラの頭の位置から見上げる
-	Smooth = 6,
-	LingerSeconds = 3, -- コインが着地してからカメラを戻すまで
-}
-
 return Config
