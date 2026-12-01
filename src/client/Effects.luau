@@ -193,7 +193,7 @@ end
 
 -- ===== パーティクル =====
 
-function Effects.burst(position: Vector3, color: Color3, count: number?)
+function Effects.burst(position: Vector3, color: Color3, count: number?, size: number?)
 	local anchor = Instance.new("Part")
 	anchor.Anchored = true
 	anchor.CanCollide = false
@@ -212,13 +212,83 @@ function Effects.burst(position: Vector3, color: Color3, count: number?)
 	e.SpreadAngle = Vector2.new(180, 180)
 	e.Drag = 4
 	e.Size = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.9),
+		NumberSequenceKeypoint.new(0, size or 0.9),
 		NumberSequenceKeypoint.new(1, 0),
 	})
 	e.Color = ColorSequence.new(color, Color3.new(1, 1, 1))
 	e.Parent = anchor
 	e:Emit(count or 30)
 	Debris:AddItem(anchor, 2)
+end
+
+-- 決まった向きに流れていく粒（水流リングの「流れ」を見せる）
+function Effects.stream(position: Vector3, direction: Vector3, color: Color3, count: number, speed: number, size: number)
+	local anchor = Instance.new("Part")
+	anchor.Anchored = true
+	anchor.CanCollide = false
+	anchor.CanQuery = false
+	anchor.CanTouch = false
+	anchor.Transparency = 1
+	anchor.Size = Vector3.new(1, 1, 1)
+	-- パーティクルは前面（-Z）から出るので、-Z を流れの向きに合わせる
+	anchor.CFrame = CFrame.lookAt(position, position + direction)
+	anchor.Parent = workspace
+
+	local e = Instance.new("ParticleEmitter")
+	e.Enabled = false
+	e.EmissionDirection = Enum.NormalId.Front
+	e.LightEmission = 1
+	e.Lifetime = NumberRange.new(0.8, 1.4)
+	e.Speed = NumberRange.new(speed * 0.6, speed)
+	e.SpreadAngle = Vector2.new(25, 25)
+	e.Drag = 1.5
+	e.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, size),
+		NumberSequenceKeypoint.new(1, 0),
+	})
+	e.Color = ColorSequence.new(Color3.new(1, 1, 1), color)
+	e.Parent = anchor
+	e:Emit(count)
+	Debris:AddItem(anchor, 2)
+end
+
+-- 空中に浮かんで消える文字（「CURRENT!」「x2!」など）
+function Effects.floatText(position: Vector3, text: string, color: Color3, seconds: number)
+	local anchor = Instance.new("Part")
+	anchor.Anchored = true
+	anchor.CanCollide = false
+	anchor.CanQuery = false
+	anchor.CanTouch = false
+	anchor.Transparency = 1
+	anchor.Size = Vector3.new(1, 1, 1)
+	anchor.Position = position
+	anchor.Parent = workspace
+
+	local gui = Instance.new("BillboardGui")
+	gui.Size = UDim2.fromOffset(260, 70)
+	gui.AlwaysOnTop = true
+	gui.MaxDistance = 600
+	gui.LightInfluence = 0
+	gui.Parent = anchor
+	local l = Instance.new("TextLabel")
+	l.Size = UDim2.fromScale(1, 1)
+	l.BackgroundTransparency = 1
+	l.Font = Enum.Font.FredokaOne
+	l.TextScaled = true
+	l.Text = text
+	l.TextColor3 = color
+	l.TextStrokeTransparency = 0
+	l.Parent = gui
+	local scale = Instance.new("UIScale")
+	scale.Scale = 0.4
+	scale.Parent = l
+
+	TweenService:Create(scale, TweenInfo.new(0.3, Enum.EasingStyle.Back), { Scale = 1 }):Play()
+	TweenService:Create(gui, TweenInfo.new(seconds, Enum.EasingStyle.Quad), { StudsOffset = Vector3.new(0, 8, 0) }):Play()
+	task.delay(seconds * 0.6, function()
+		TweenService:Create(l, TweenInfo.new(seconds * 0.4), { TextTransparency = 1, TextStrokeTransparency = 1 }):Play()
+	end)
+	Debris:AddItem(anchor, seconds + 0.2)
 end
 
 -- 自分のキャラの位置で金色のバースト

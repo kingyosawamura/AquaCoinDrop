@@ -28,6 +28,9 @@ function LightingSetup.apply()
 	Lighting.Brightness = cfg.Brightness
 	Lighting.Ambient = cfg.Ambient
 	Lighting.OutdoorAmbient = cfg.OutdoorAmbient
+	Lighting.ExposureCompensation = cfg.ExposureCompensation
+	Lighting.EnvironmentDiffuseScale = cfg.EnvironmentDiffuseScale
+	Lighting.EnvironmentSpecularScale = cfg.EnvironmentSpecularScale
 
 	-- 空気の色（遠くが水色にかすむ）
 	local atmo = getOrCreate("Atmosphere", "ACD_Atmosphere") :: Atmosphere

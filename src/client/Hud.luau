@@ -1,10 +1,14 @@
 --[[
-	Hud: 画面 UI をすべてコードで生成する（画像アセットなし。UICorner + UIStroke + UIGradient）。
-	  - 上: JACKPOT 枚数
-	  - 左上: 投下コイン / 超巨大ゴールドコイン（使う・使わないの切り替え） / 景品コイン
-	  - 左: メニュー（デイリー / プレイ時間報酬 / 転生 / 景品交換所 / ストア）
-	  - 下: デッキへ / 地上へ ボタン、デッキでの操作説明
-	  - お知らせ（トースト）・大きな文字（ポップアップ）・他プレイヤーの当たり速報（バナー）
+	Hud: 画面 UI をすべてコードで生成する（画像アセットなし。UICorner + UIStroke + UIGradient + 絵文字）。
+	  - 上: JACKPOT（金色のパネル。数字がカウントアップする）
+	  - 左上: 所持コイン 3 種（投下コイン / 超巨大ゴールドコイン + 使うスイッチ / 景品コイン）
+	  - 左: メニュー（デイリー / ギフト / 転生 / 交換所 / ストア）
+	  - 下: デッキへ / 地上へ ボタンと操作説明
+	  - お知らせ（下からスライド）・大きな文字（ポップアップ）・他プレイヤーの当たり速報（バナー）
+
+	■ 見た目の作り方
+	  - パネル: 縦グラデーション + 上半分の白い「つや」 + 光る縁（縁にもグラデーションを付けてゆっくり回す）
+	  - ボタン: 押すと縮み、マウスを乗せると少し大きくなる
 ]]
 
 local MarketplaceService = game:GetService("MarketplaceService")
@@ -29,17 +33,20 @@ local Hud = {}
 
 local FONT = Enum.Font.FredokaOne
 local THEME = {
-	PanelTop = Color3.fromRGB(20, 70, 120),
-	PanelBottom = Color3.fromRGB(8, 22, 48),
-	Stroke = Color3.fromRGB(120, 230, 255),
+	PanelTop = Color3.fromRGB(30, 110, 170),
+	PanelBottom = Color3.fromRGB(10, 30, 70),
+	Stroke = Color3.fromRGB(140, 235, 255),
+	StrokeAlt = Color3.fromRGB(200, 150, 255),
 	Gold = Color3.fromRGB(255, 200, 60),
-	Green = Color3.fromRGB(60, 210, 120),
-	Red = Color3.fromRGB(255, 80, 90),
+	Green = Color3.fromRGB(50, 205, 120),
+	Red = Color3.fromRGB(255, 80, 100),
 	Purple = Color3.fromRGB(150, 90, 255),
 	Blue = Color3.fromRGB(40, 140, 255),
-	Cyan = Color3.fromRGB(0, 190, 220),
+	Cyan = Color3.fromRGB(0, 190, 225),
 	Pink = Color3.fromRGB(255, 100, 180),
-	Grey = Color3.fromRGB(100, 110, 125),
+	Teal = Color3.fromRGB(60, 230, 200),
+	Grey = Color3.fromRGB(95, 110, 130),
+	SubText = Color3.fromRGB(185, 225, 255),
 	Text = Color3.new(1, 1, 1),
 }
 
@@ -47,6 +54,9 @@ local snap: any = nil
 local syncClock = os.clock()
 local goldSelected = false
 local mode = "floor"
+
+-- 縁のグラデーション（毎フレーム回して光が流れて見えるようにする）
+local spinningGradients: { UIGradient } = {}
 
 -- ===== 部品を作るヘルパー =====
 
@@ -66,21 +76,57 @@ local function darker(c: Color3, f: number): Color3
 	return Color3.new(c.R * f, c.G * f, c.B * f)
 end
 
-local function decorate(obj: GuiObject, top: Color3, bottom: Color3, stroke: Color3, radius: number?)
+local function lighter(c: Color3, f: number): Color3
+	return c:Lerp(Color3.new(1, 1, 1), f)
+end
+
+-- 角丸 + 縦グラデーション + つや + 光る縁
+local function decorate(obj: GuiObject, top: Color3, bottom: Color3, stroke: Color3, radius: number?, glow: boolean?)
 	obj.BackgroundColor3 = Color3.new(1, 1, 1) -- UIGradient が色を掛け算するので白にしておく
-	new("UICorner", { CornerRadius = UDim.new(0, radius or 14), Parent = obj })
-	new("UIStroke", {
-		Color = stroke,
-		Thickness = 2,
+	obj.BorderSizePixel = 0
+	local corner = UDim.new(0, radius or 14)
+	new("UICorner", { CornerRadius = corner, Parent = obj })
+	local s = new("UIStroke", {
+		Color = Color3.new(1, 1, 1),
+		Thickness = if glow then 3 else 2,
 		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
 		Parent = obj,
 	})
+	local sg = new("UIGradient", {
+		Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, stroke),
+			ColorSequenceKeypoint.new(0.5, lighter(stroke, 0.7)),
+			ColorSequenceKeypoint.new(1, stroke),
+		}),
+		Parent = s,
+	})
+	if glow then
+		table.insert(spinningGradients, sg)
+	end
 	new("UIGradient", { Color = ColorSequence.new(top, bottom), Rotation = 90, Parent = obj })
+	-- 上半分のつや
+	local gloss = new("Frame", {
+		Name = "Gloss",
+		Size = UDim2.new(1, -6, 0.45, 0),
+		Position = UDim2.fromOffset(3, 3),
+		BackgroundColor3 = Color3.new(1, 1, 1),
+		BackgroundTransparency = 0.82,
+		BorderSizePixel = 0,
+		ZIndex = obj.ZIndex,
+		Active = false,
+		Parent = obj,
+	})
+	new("UICorner", { CornerRadius = corner, Parent = gloss })
+	new("UIGradient", {
+		Transparency = NumberSequence.new(0, 1),
+		Rotation = 90,
+		Parent = gloss,
+	})
 end
 
-local function panel(props: { [string]: any }): Frame
+local function panel(props: { [string]: any }, glow: boolean?): Frame
 	local f = new("Frame", props)
-	decorate(f, THEME.PanelTop, THEME.PanelBottom, THEME.Stroke, 16)
+	decorate(f, THEME.PanelTop, THEME.PanelBottom, THEME.Stroke, 18, glow)
 	return f
 end
 
@@ -88,7 +134,8 @@ local function label(props: { [string]: any }): TextLabel
 	props.BackgroundTransparency = 1
 	props.Font = props.Font or FONT
 	props.TextColor3 = props.TextColor3 or THEME.Text
-	props.TextStrokeTransparency = props.TextStrokeTransparency or 0.4
+	props.TextStrokeTransparency = props.TextStrokeTransparency or 0.5
+	props.TextStrokeColor3 = props.TextStrokeColor3 or Color3.fromRGB(0, 20, 50)
 	if props.TextScaled == nil then
 		props.TextScaled = true
 	end
@@ -99,11 +146,37 @@ local function setButtonColor(btn: GuiObject, color: Color3)
 	local grad = btn:FindFirstChildOfClass("UIGradient")
 	local stroke = btn:FindFirstChildOfClass("UIStroke")
 	if grad then
-		grad.Color = ColorSequence.new(color, darker(color, 0.6))
+		grad.Color = ColorSequence.new(lighter(color, 0.15), darker(color, 0.55))
 	end
-	if stroke then
-		stroke.Color = darker(color, 0.45)
+	local sg = stroke and stroke:FindFirstChildOfClass("UIGradient")
+	if sg then
+		local edge = darker(color, 0.4)
+		sg.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, edge),
+			ColorSequenceKeypoint.new(0.5, lighter(color, 0.5)),
+			ColorSequenceKeypoint.new(1, edge),
+		})
 	end
+end
+
+local function addPressAnimation(btn: GuiButton)
+	local scale = new("UIScale", { Parent = btn })
+	local hovering = false
+	btn.MouseEnter:Connect(function()
+		hovering = true
+		TweenService:Create(scale, TweenInfo.new(0.12), { Scale = 1.06 }):Play()
+	end)
+	btn.MouseLeave:Connect(function()
+		hovering = false
+		TweenService:Create(scale, TweenInfo.new(0.12), { Scale = 1 }):Play()
+	end)
+	btn.MouseButton1Down:Connect(function()
+		TweenService:Create(scale, TweenInfo.new(0.06), { Scale = 0.9 }):Play()
+	end)
+	btn.MouseButton1Up:Connect(function()
+		TweenService:Create(scale, TweenInfo.new(0.18, Enum.EasingStyle.Back), { Scale = if hovering then 1.06 else 1 })
+			:Play()
+	end)
 end
 
 local function button(props: { [string]: any }, color: Color3): TextButton
@@ -111,42 +184,85 @@ local function button(props: { [string]: any }, color: Color3): TextButton
 	props.TextScaled = true
 	props.TextColor3 = THEME.Text
 	props.TextStrokeTransparency = 0.3
+	props.TextStrokeColor3 = darker(color, 0.3)
 	props.AutoButtonColor = false
 	local btn = new("TextButton", props)
-	decorate(btn, color, darker(color, 0.6), darker(color, 0.45), 12)
+	decorate(btn, color, darker(color, 0.55), darker(color, 0.4), 14)
+	setButtonColor(btn, color)
 	new("UIPadding", {
-		PaddingLeft = UDim.new(0, 8),
-		PaddingRight = UDim.new(0, 8),
-		PaddingTop = UDim.new(0, 5),
-		PaddingBottom = UDim.new(0, 5),
+		PaddingLeft = UDim.new(0, 10),
+		PaddingRight = UDim.new(0, 10),
+		PaddingTop = UDim.new(0, 6),
+		PaddingBottom = UDim.new(0, 6),
 		Parent = btn,
 	})
-	local scale = new("UIScale", { Parent = btn })
-	btn.MouseButton1Down:Connect(function()
-		TweenService:Create(scale, TweenInfo.new(0.06), { Scale = 0.92 }):Play()
-	end)
-	btn.MouseButton1Up:Connect(function()
-		TweenService:Create(scale, TweenInfo.new(0.15, Enum.EasingStyle.Back), { Scale = 1 }):Play()
-	end)
-	btn.MouseLeave:Connect(function()
-		scale.Scale = 1
-	end)
+	addPressAnimation(btn)
 	return btn
+end
+
+-- 丸いアイコン（絵文字 or 文字）
+local function iconCircle(parent: GuiObject, size: number, color: Color3, glyph: string, pos: UDim2, anchor: Vector2?): Frame
+	local c = new("Frame", {
+		AnchorPoint = anchor or Vector2.new(0, 0.5),
+		Position = pos,
+		Size = UDim2.fromOffset(size, size),
+		BackgroundColor3 = Color3.new(1, 1, 1),
+		ZIndex = (parent :: GuiObject).ZIndex + 1,
+		Parent = parent,
+	})
+	new("UICorner", { CornerRadius = UDim.new(1, 0), Parent = c })
+	new("UIGradient", { Color = ColorSequence.new(lighter(color, 0.35), darker(color, 0.7)), Rotation = 90, Parent = c })
+	new("UIStroke", { Color = lighter(color, 0.6), Thickness = 2, Parent = c })
+	label({
+		Size = UDim2.fromScale(0.8, 0.8),
+		Position = UDim2.fromScale(0.1, 0.1),
+		Text = glyph,
+		ZIndex = c.ZIndex + 1,
+		Parent = c,
+	})
+	return c
 end
 
 local function badge(parent: GuiObject): Frame
 	local b = new("Frame", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.new(1, -4, 0, 4),
-		Size = UDim2.fromOffset(18, 18),
+		Position = UDim2.new(1, -6, 0, 6),
+		Size = UDim2.fromOffset(22, 22),
 		BackgroundColor3 = THEME.Red,
 		Visible = false,
-		ZIndex = 5,
+		ZIndex = 8,
 		Parent = parent,
 	})
 	new("UICorner", { CornerRadius = UDim.new(1, 0), Parent = b })
 	new("UIStroke", { Color = Color3.new(1, 1, 1), Thickness = 2, Parent = b })
+	label({ Size = UDim2.fromScale(1, 1), Text = "!", ZIndex = 9, Parent = b })
 	return b
+end
+
+-- 数字をなめらかにカウントアップして表示する
+type Counter = { set: (number) -> () }
+local function counter(target: TextLabel, suffix: string?): Counter
+	local value = new("NumberValue", { Value = 0 })
+	local tween: Tween? = nil
+	value.Changed:Connect(function(v)
+		target.Text = Format.number(math.floor(v + 0.5)) .. (suffix or "")
+	end)
+	target.Text = "0" .. (suffix or "")
+	return {
+		set = function(n: number)
+			if tween then
+				tween:Cancel()
+			end
+			local diff = math.abs(n - value.Value)
+			local t = TweenService:Create(
+				value,
+				TweenInfo.new(math.clamp(diff / 400, 0.2, 1.2), Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+				{ Value = n }
+			)
+			tween = t
+			t:Play()
+		end,
+	}
 end
 
 -- サーバーに操作を送り、結果をお知らせに出す
@@ -177,7 +293,7 @@ local root = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency
 local rootScale = new("UIScale", { Parent = root })
 local function updateScale()
 	local vp = workspace.CurrentCamera.ViewportSize
-	rootScale.Scale = math.clamp(math.min(vp.X / 1150, vp.Y / 760), 0.5, 1)
+	rootScale.Scale = math.clamp(math.min(vp.X / 1200, vp.Y / 780), 0.5, 1)
 end
 workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(updateScale)
 updateScale()
@@ -186,8 +302,8 @@ updateScale()
 
 local toastHolder = new("Frame", {
 	AnchorPoint = Vector2.new(0.5, 1),
-	Position = UDim2.new(0.5, 0, 1, -150),
-	Size = UDim2.fromOffset(560, 200),
+	Position = UDim2.new(0.5, 0, 1, -160),
+	Size = UDim2.fromOffset(560, 220),
 	BackgroundTransparency = 1,
 	ZIndex = 30,
 	Parent = root,
@@ -200,17 +316,37 @@ new("UIListLayout", {
 })
 
 function Hud.toast(text: string, color: Color3?)
-	local f = panel({ Size = UDim2.fromOffset(540, 40), ZIndex = 30, Parent = toastHolder })
-	local stroke = f:FindFirstChildOfClass("UIStroke")
-	if stroke and color then
-		stroke.Color = color
-	end
-	label({ Size = UDim2.new(1, -20, 1, -8), Position = UDim2.fromOffset(10, 4), Text = text, ZIndex = 31, Parent = f })
+	local c = color or THEME.Stroke
+	local holder = new("Frame", { Size = UDim2.fromOffset(540, 46), BackgroundTransparency = 1, Parent = toastHolder })
+	local f = new("Frame", {
+		Position = UDim2.fromOffset(0, 40),
+		Size = UDim2.fromScale(1, 1),
+		ZIndex = 30,
+		Parent = holder,
+	})
+	decorate(f, Color3.fromRGB(20, 60, 110), Color3.fromRGB(8, 22, 50), c, 23)
+	local dot = new("Frame", {
+		AnchorPoint = Vector2.new(0, 0.5),
+		Position = UDim2.new(0, 14, 0.5, 0),
+		Size = UDim2.fromOffset(14, 14),
+		BackgroundColor3 = c,
+		ZIndex = 31,
+		Parent = f,
+	})
+	new("UICorner", { CornerRadius = UDim.new(1, 0), Parent = dot })
+	label({
+		Size = UDim2.new(1, -54, 1, -12),
+		Position = UDim2.fromOffset(38, 6),
+		Text = text,
+		ZIndex = 31,
+		Parent = f,
+	})
+	TweenService:Create(f, TweenInfo.new(0.3, Enum.EasingStyle.Back), { Position = UDim2.fromOffset(0, 0) }):Play()
 	task.delay(3, function()
-		local tween = TweenService:Create(f, TweenInfo.new(0.3), { BackgroundTransparency = 1 })
+		local tween = TweenService:Create(f, TweenInfo.new(0.25), { Position = UDim2.fromOffset(0, 40) })
 		tween:Play()
 		tween.Completed:Wait()
-		f:Destroy()
+		holder:Destroy()
 	end)
 end
 
@@ -218,17 +354,24 @@ function Hud.popup(text: string, color: Color3, size: number?)
 	local l = label({
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.36),
-		Size = UDim2.fromOffset(760, size or 80),
+		Size = UDim2.fromOffset(800, size or 80),
 		TextColor3 = color,
 		TextStrokeTransparency = 0,
+		TextStrokeColor3 = darker(color, 0.25),
 		Text = text,
 		ZIndex = 40,
 		Parent = root,
 	})
+	new("UIGradient", {
+		Color = ColorSequence.new(Color3.new(1, 1, 1), lighter(color, 0.2)),
+		Rotation = 90,
+		Parent = l,
+	})
 	local scale = new("UIScale", { Scale = 0.3, Parent = l })
-	TweenService:Create(scale, TweenInfo.new(0.35, Enum.EasingStyle.Back), { Scale = 1 }):Play()
+	TweenService:Create(scale, TweenInfo.new(0.4, Enum.EasingStyle.Back), { Scale = 1 }):Play()
 	task.delay(2.2, function()
 		TweenService:Create(l, TweenInfo.new(0.5), { TextTransparency = 1, TextStrokeTransparency = 1 }):Play()
+		TweenService:Create(scale, TweenInfo.new(0.5), { Scale = 1.15 }):Play()
 		task.wait(0.5)
 		l:Destroy()
 	end)
@@ -236,14 +379,15 @@ end
 
 local bannerFrame = panel({
 	AnchorPoint = Vector2.new(0.5, 0),
-	Position = UDim2.new(0.5, 0, 0, -80),
-	Size = UDim2.fromOffset(620, 54),
+	Position = UDim2.new(0.5, 0, 0, -90),
+	Size = UDim2.fromOffset(640, 58),
 	ZIndex = 35,
 	Parent = root,
-})
+}, true)
+iconCircle(bannerFrame, 40, THEME.Gold, "🏆", UDim2.new(0, 10, 0.5, 0))
 local bannerLabel = label({
-	Size = UDim2.new(1, -24, 1, -10),
-	Position = UDim2.fromOffset(12, 5),
+	Size = UDim2.new(1, -76, 1, -14),
+	Position = UDim2.fromOffset(62, 7),
 	Text = "",
 	ZIndex = 36,
 	Parent = bannerFrame,
@@ -255,104 +399,155 @@ function Hud.banner(text: string, color: Color3)
 	local token = bannerToken
 	bannerLabel.Text = text
 	bannerLabel.TextColor3 = color
-	TweenService:Create(bannerFrame, TweenInfo.new(0.4, Enum.EasingStyle.Back), { Position = UDim2.new(0.5, 0, 0, 110) })
+	TweenService:Create(bannerFrame, TweenInfo.new(0.4, Enum.EasingStyle.Back), { Position = UDim2.new(0.5, 0, 0, 132) })
 		:Play()
 	task.delay(4.5, function()
 		if token == bannerToken then
-			TweenService:Create(bannerFrame, TweenInfo.new(0.3), { Position = UDim2.new(0.5, 0, 0, -80) }):Play()
+			TweenService:Create(bannerFrame, TweenInfo.new(0.3), { Position = UDim2.new(0.5, 0, 0, -90) }):Play()
 		end
 	end)
 end
 
--- ===== JACKPOT 表示（上） =====
+-- ===== JACKPOT（上） =====
 
-local jackpotPanel = panel({
+local jackpotPanel = new("Frame", {
 	AnchorPoint = Vector2.new(0.5, 0),
-	Position = UDim2.new(0.5, 0, 0, 10),
-	Size = UDim2.fromOffset(300, 86),
+	Position = UDim2.new(0.5, 0, 0, 8),
+	Size = UDim2.fromOffset(380, 112),
 	Parent = root,
 })
-decorate(jackpotPanel, Color3.fromRGB(120, 80, 10), Color3.fromRGB(50, 30, 5), THEME.Gold, 16)
+decorate(jackpotPanel, Color3.fromRGB(150, 95, 10), Color3.fromRGB(60, 30, 5), THEME.Gold, 22, true)
+iconCircle(jackpotPanel, 64, THEME.Gold, "💰", UDim2.new(0, 14, 0.5, 0))
+iconCircle(jackpotPanel, 64, THEME.Gold, "💰", UDim2.new(1, -14, 0.5, 0), Vector2.new(1, 0.5))
 label({
-	Size = UDim2.new(1, 0, 0, 26),
-	Position = UDim2.fromOffset(0, 4),
-	Text = "JACKPOT",
-	TextColor3 = THEME.Gold,
+	Position = UDim2.new(0, 90, 0, 8),
+	Size = UDim2.new(1, -180, 0, 28),
+	Text = "★ JACKPOT ★",
+	TextColor3 = Color3.fromRGB(255, 225, 120),
+	TextStrokeColor3 = Color3.fromRGB(80, 40, 0),
 	Parent = jackpotPanel,
 })
 local jackpotLabel = label({
-	Size = UDim2.new(1, -20, 0, 50),
-	Position = UDim2.fromOffset(10, 30),
+	Position = UDim2.new(0, 90, 0, 36),
+	Size = UDim2.new(1, -180, 0, 52),
 	Text = "0",
-	TextColor3 = Color3.fromRGB(255, 245, 190),
+	TextColor3 = Color3.fromRGB(255, 250, 210),
 	TextStrokeTransparency = 0,
+	TextStrokeColor3 = Color3.fromRGB(90, 45, 0),
+	Parent = jackpotPanel,
+})
+label({
+	Position = UDim2.new(0, 90, 1, -26),
+	Size = UDim2.new(1, -180, 0, 18),
+	Text = "coins at the bottom",
+	TextColor3 = Color3.fromRGB(255, 220, 150),
+	TextStrokeTransparency = 0.8,
 	Parent = jackpotPanel,
 })
 local jackpotScale = new("UIScale", { Parent = jackpotPanel })
+local jackpotCounter = counter(jackpotLabel)
 
 local function refreshJackpot()
-	jackpotLabel.Text = Format.number(JackpotValue.Value) .. " coins"
-	jackpotScale.Scale = 1.12
-	TweenService:Create(jackpotScale, TweenInfo.new(0.3, Enum.EasingStyle.Back), { Scale = 1 }):Play()
+	jackpotCounter.set(JackpotValue.Value)
+	jackpotScale.Scale = 1.1
+	TweenService:Create(jackpotScale, TweenInfo.new(0.35, Enum.EasingStyle.Back), { Scale = 1 }):Play()
 end
 JackpotValue.Changed:Connect(refreshJackpot)
 refreshJackpot()
 
 -- ===== 所持コイン（左上） =====
 
-local walletPanel = panel({
-	Position = UDim2.fromOffset(12, 60),
-	Size = UDim2.fromOffset(250, 140),
+local wallet = new("Frame", {
+	Position = UDim2.fromOffset(14, 14),
+	Size = UDim2.fromOffset(280, 176),
+	BackgroundTransparency = 1,
 	Parent = root,
 })
+new("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder, Parent = wallet })
 
-local function walletRow(y: number, color: Color3, title: string): TextLabel
-	local dot = new("Frame", {
-		Position = UDim2.fromOffset(12, y + 8),
-		Size = UDim2.fromOffset(22, 22),
-		BackgroundColor3 = color,
-		Parent = walletPanel,
-	})
-	new("UICorner", { CornerRadius = UDim.new(1, 0), Parent = dot })
-	new("UIStroke", { Color = darker(color, 0.5), Thickness = 2, Parent = dot })
+local function walletChip(order: number, color: Color3, glyph: string, title: string): (Frame, TextLabel)
+	local chip = new("Frame", { LayoutOrder = order, Size = UDim2.fromOffset(280, 52), Parent = wallet })
+	decorate(chip, Color3.fromRGB(25, 85, 140), Color3.fromRGB(10, 30, 65), color, 26)
+	iconCircle(chip, 42, color, glyph, UDim2.new(0, 6, 0.5, 0))
 	label({
-		Position = UDim2.fromOffset(42, y + 2),
-		Size = UDim2.fromOffset(110, 16),
+		Position = UDim2.fromOffset(56, 5),
+		Size = UDim2.fromOffset(130, 15),
 		Text = title,
 		TextXAlignment = Enum.TextXAlignment.Left,
-		TextColor3 = Color3.fromRGB(180, 220, 255),
-		Parent = walletPanel,
+		TextColor3 = lighter(color, 0.4),
+		TextStrokeTransparency = 0.8,
+		Parent = chip,
 	})
-	return label({
-		Position = UDim2.fromOffset(42, y + 16),
-		Size = UDim2.fromOffset(110, 24),
+	local value = label({
+		Position = UDim2.fromOffset(56, 19),
+		Size = UDim2.fromOffset(130, 28),
 		Text = "0",
 		TextXAlignment = Enum.TextXAlignment.Left,
-		Parent = walletPanel,
+		Parent = chip,
 	})
+	return chip, value
 end
 
-local tokensLabel = walletRow(4, Config.Coin.Color, "DROP COINS")
-local goldLabel = walletRow(48, Config.Coin.BigColor, "GIANT GOLD")
-local prizeLabel = walletRow(92, Color3.fromRGB(120, 255, 230), "PRIZE COINS")
+local tokensChip, tokensLabel = walletChip(1, Config.Coin.Color, "🎫", "DROP COINS")
+local goldChip, goldLabel = walletChip(2, Config.Coin.BigColor, "🌟", "GIANT GOLD")
+local _, prizeLabel = walletChip(3, THEME.Teal, "💎", "PRIZE COINS")
+local tokensCounter = counter(tokensLabel)
+local goldCounter = counter(goldLabel)
+local prizeCounter = counter(prizeLabel)
 
-local goldToggle = button({
-	Position = UDim2.fromOffset(160, 52),
-	Size = UDim2.fromOffset(80, 34),
-	Text = "USE: OFF",
-	Parent = walletPanel,
-}, THEME.Grey)
+-- 投下コインの「＋」（ストアを開く）
+local getMore = button({
+	AnchorPoint = Vector2.new(1, 0.5),
+	Position = UDim2.new(1, -8, 0.5, 0),
+	Size = UDim2.fromOffset(40, 36),
+	Text = "+",
+	Parent = tokensChip,
+}, THEME.Green)
+
+-- 超巨大ゴールドコインを使うスイッチ
+local switchTrack = new("TextButton", {
+	AnchorPoint = Vector2.new(1, 0.5),
+	Position = UDim2.new(1, -10, 0.5, 0),
+	Size = UDim2.fromOffset(74, 32),
+	Text = "",
+	AutoButtonColor = false,
+	BackgroundColor3 = THEME.Grey,
+	Parent = goldChip,
+})
+new("UICorner", { CornerRadius = UDim.new(1, 0), Parent = switchTrack })
+new("UIStroke", { Color = Color3.new(1, 1, 1), Thickness = 2, Transparency = 0.4, Parent = switchTrack })
+local switchText = label({
+	Size = UDim2.new(1, -36, 1, 0),
+	Position = UDim2.fromOffset(32, 0),
+	Text = "OFF",
+	ZIndex = switchTrack.ZIndex + 1,
+	Parent = switchTrack,
+})
+local switchKnob = new("Frame", {
+	AnchorPoint = Vector2.new(0, 0.5),
+	Position = UDim2.new(0, 3, 0.5, 0),
+	Size = UDim2.fromOffset(26, 26),
+	BackgroundColor3 = Color3.new(1, 1, 1),
+	ZIndex = switchTrack.ZIndex + 2,
+	Parent = switchTrack,
+})
+new("UICorner", { CornerRadius = UDim.new(1, 0), Parent = switchKnob })
 
 local function refreshGoldToggle()
 	local has = snap ~= nil and snap.goldCoins > 0
 	if not has then
 		goldSelected = false
 	end
-	goldToggle.Text = if goldSelected then "USE: ON" else "USE: OFF"
-	setButtonColor(goldToggle, if goldSelected then THEME.Gold else THEME.Grey)
+	local info = TweenInfo.new(0.18, Enum.EasingStyle.Quad)
+	TweenService:Create(switchTrack, info, { BackgroundColor3 = if goldSelected then THEME.Gold else THEME.Grey }):Play()
+	TweenService:Create(switchKnob, info, {
+		Position = if goldSelected then UDim2.new(1, -29, 0.5, 0) else UDim2.new(0, 3, 0.5, 0),
+	}):Play()
+	switchText.Text = if goldSelected then "ON" else "OFF"
+	switchText.Position = if goldSelected then UDim2.fromOffset(4, 0) else UDim2.fromOffset(32, 0)
 end
 
-goldToggle.Activated:Connect(function()
+switchTrack.Activated:Connect(function()
 	Effects.play("Click")
 	if not snap or snap.goldCoins <= 0 then
 		Hud.toast("Get a Giant Gold Coin in the STORE!", THEME.Gold)
@@ -363,13 +558,6 @@ goldToggle.Activated:Connect(function()
 	refreshGoldToggle()
 end)
 
-local getMore = button({
-	Position = UDim2.fromOffset(160, 8),
-	Size = UDim2.fromOffset(80, 34),
-	Text = "+ MORE",
-	Parent = walletPanel,
-}, THEME.Green)
-
 function Hud.isGoldSelected(): boolean
 	return goldSelected
 end
@@ -378,50 +566,56 @@ end
 
 local bottomBar = new("Frame", {
 	AnchorPoint = Vector2.new(0.5, 1),
-	Position = UDim2.new(0.5, 0, 1, -20),
-	Size = UDim2.fromOffset(560, 110),
+	Position = UDim2.new(0.5, 0, 1, -18),
+	Size = UDim2.fromOffset(600, 124),
 	BackgroundTransparency = 1,
 	Parent = root,
 })
-local hintLabel = label({
+local hintPill = new("Frame", {
 	AnchorPoint = Vector2.new(0.5, 0),
 	Position = UDim2.fromScale(0.5, 0),
-	Size = UDim2.fromOffset(560, 36),
-	Text = "",
-	TextStrokeTransparency = 0,
+	Size = UDim2.fromOffset(520, 40),
+	BackgroundColor3 = Color3.fromRGB(5, 20, 45),
+	BackgroundTransparency = 0.35,
 	Parent = bottomBar,
+})
+new("UICorner", { CornerRadius = UDim.new(1, 0), Parent = hintPill })
+new("UIStroke", { Color = THEME.Stroke, Thickness = 1.5, Transparency = 0.4, Parent = hintPill })
+local hintLabel = label({
+	Size = UDim2.new(1, -30, 1, -10),
+	Position = UDim2.fromOffset(15, 5),
+	Text = "",
+	Parent = hintPill,
 })
 local mainButton = button({
 	AnchorPoint = Vector2.new(0.5, 1),
 	Position = UDim2.fromScale(0.5, 1),
-	Size = UDim2.fromOffset(260, 62),
-	Text = "GO TO DECK",
+	Size = UDim2.fromOffset(300, 70),
+	Text = "▲ GO TO DECK",
 	Parent = bottomBar,
 }, THEME.Cyan)
 
 mainButton.Activated:Connect(function()
+	Effects.play("Warp")
 	if mode == "deck" then
-		Effects.play("Warp")
 		ActionFunction:InvokeServer("toFloor")
 	else
-		Effects.play("Warp")
 		ActionFunction:InvokeServer("toDeck")
 	end
 end)
 
-local pulse = 0
 function Hud.setMode(newMode: string)
 	mode = newMode
 	if newMode == "deck" then
-		hintLabel.Text = "Click / tap the water to drop a coin!"
-		mainButton.Text = "GO DOWN"
+		hintLabel.Text = "👆 Click / tap the water to drop a coin!"
+		mainButton.Text = "▼ GO DOWN"
 		setButtonColor(mainButton, THEME.Pink)
-		mainButton.Size = UDim2.fromOffset(200, 50)
+		mainButton.Size = UDim2.fromOffset(220, 54)
 	else
-		hintLabel.Text = "Go up to the deck and drop a coin into the tank!"
-		mainButton.Text = "GO TO DECK"
+		hintLabel.Text = "🐠 Go up to the deck and drop a coin into the tank!"
+		mainButton.Text = "▲ GO TO DECK"
 		setButtonColor(mainButton, THEME.Cyan)
-		mainButton.Size = UDim2.fromOffset(260, 62)
+		mainButton.Size = UDim2.fromOffset(300, 70)
 	end
 end
 Hud.setMode("floor")
@@ -431,11 +625,23 @@ Hud.setMode("floor")
 local panels: { [string]: Frame } = {}
 local openName: string? = nil
 
+local dimmer = new("TextButton", {
+	Size = UDim2.fromScale(1, 1),
+	BackgroundColor3 = Color3.fromRGB(0, 10, 30),
+	BackgroundTransparency = 1,
+	Text = "",
+	AutoButtonColor = false,
+	Visible = false,
+	ZIndex = 9,
+	Parent = gui,
+})
+
 local function closePanels()
 	for _, p in panels do
 		p.Visible = false
 	end
 	openName = nil
+	dimmer.Visible = false
 end
 
 local function openPanel(name: string)
@@ -448,41 +654,54 @@ local function openPanel(name: string)
 	if p then
 		p.Visible = true
 		openName = name
+		dimmer.Visible = true
+		dimmer.BackgroundTransparency = 1
+		TweenService:Create(dimmer, TweenInfo.new(0.2), { BackgroundTransparency = 0.55 }):Play()
 		local scale = p:FindFirstChildOfClass("UIScale")
 		if scale then
-			scale.Scale = 0.85
-			TweenService:Create(scale, TweenInfo.new(0.2, Enum.EasingStyle.Back), { Scale = 1 }):Play()
+			scale.Scale = 0.8
+			TweenService:Create(scale, TweenInfo.new(0.25, Enum.EasingStyle.Back), { Scale = 1 }):Play()
 		end
 	end
 end
 
-local function makePanel(name: string, title: string, size: Vector2): Frame
+dimmer.Activated:Connect(closePanels)
+
+local function makePanel(name: string, icon: string, title: string, size: Vector2, accent: Color3): Frame
 	local p = panel({
 		Name = name,
 		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.fromScale(0.5, 0.52),
+		Position = UDim2.fromScale(0.5, 0.53),
 		Size = UDim2.fromOffset(size.X, size.Y),
 		Visible = false,
 		ZIndex = 10,
 		Parent = root,
-	})
+	}, true)
 	new("UIScale", { Parent = p })
+	-- ヘッダー帯
+	local header = new("Frame", {
+		Size = UDim2.new(1, 0, 0, 58),
+		ZIndex = 11,
+		Parent = p,
+	})
+	decorate(header, accent, darker(accent, 0.55), lighter(accent, 0.3), 18)
+	iconCircle(header, 42, accent, icon, UDim2.new(0, 10, 0.5, 0))
 	label({
-		Position = UDim2.fromOffset(16, 8),
-		Size = UDim2.new(1, -80, 0, 40),
+		Position = UDim2.fromOffset(62, 9),
+		Size = UDim2.new(1, -130, 0, 40),
 		Text = title,
 		TextXAlignment = Enum.TextXAlignment.Left,
-		TextColor3 = THEME.Gold,
-		ZIndex = 11,
-		Parent = p,
+		TextStrokeColor3 = darker(accent, 0.3),
+		ZIndex = 12,
+		Parent = header,
 	})
 	local close = button({
-		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.new(1, -10, 0, 10),
-		Size = UDim2.fromOffset(40, 40),
-		Text = "X",
-		ZIndex = 11,
-		Parent = p,
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -10, 0.5, 0),
+		Size = UDim2.fromOffset(42, 42),
+		Text = "✕",
+		ZIndex = 12,
+		Parent = header,
 	}, THEME.Red)
 	close.Activated:Connect(function()
 		Effects.play("Click")
@@ -492,29 +711,55 @@ local function makePanel(name: string, title: string, size: Vector2): Frame
 	return p
 end
 
+-- 左のメニュー（絵文字アイコン付きの四角いボタン）
 local menu = new("Frame", {
 	AnchorPoint = Vector2.new(0, 0.5),
-	Position = UDim2.new(0, 12, 0.55, 0),
-	Size = UDim2.fromOffset(110, 360),
+	Position = UDim2.new(0, 14, 0.58, 0),
+	Size = UDim2.fromOffset(180, 300),
 	BackgroundTransparency = 1,
 	Parent = root,
 })
-new("UIListLayout", { Padding = UDim.new(0, 8), Parent = menu })
+new("UIGridLayout", {
+	CellSize = UDim2.fromOffset(84, 84),
+	CellPadding = UDim2.fromOffset(10, 10),
+	SortOrder = Enum.SortOrder.LayoutOrder,
+	Parent = menu,
+})
 
-local function menuButton(text: string, color: Color3, panelName: string): (TextButton, Frame)
-	local b = button({ Size = UDim2.fromOffset(110, 56), Text = text, Parent = menu }, color)
+local menuOrder = 0
+local function menuButton(icon: string, text: string, color: Color3, panelName: string): Frame
+	menuOrder += 1
+	local b = new("TextButton", { LayoutOrder = menuOrder, Text = "", AutoButtonColor = false, Parent = menu })
+	decorate(b, color, darker(color, 0.5), lighter(color, 0.3), 18)
+	addPressAnimation(b)
+	label({
+		Position = UDim2.fromScale(0.15, 0.06),
+		Size = UDim2.fromScale(0.7, 0.58),
+		Text = icon,
+		ZIndex = b.ZIndex + 1,
+		Parent = b,
+	})
+	label({
+		Position = UDim2.new(0, 4, 0.66, 0),
+		Size = UDim2.new(1, -8, 0.28, 0),
+		Text = text,
+		TextStrokeColor3 = darker(color, 0.3),
+		TextStrokeTransparency = 0.2,
+		ZIndex = b.ZIndex + 1,
+		Parent = b,
+	})
 	b.Activated:Connect(function()
 		Effects.play("Click")
 		openPanel(panelName)
 	end)
-	return b, badge(b)
+	return badge(b)
 end
 
-local _, dailyBadge = menuButton("DAILY", THEME.Gold, "Daily")
-local _, giftBadge = menuButton("GIFTS", THEME.Green, "Gifts")
-local _, rebirthBadge = menuButton("REBIRTH", THEME.Purple, "Rebirth")
-menuButton("SHOP", THEME.Pink, "Shop")
-menuButton("STORE", THEME.Blue, "Store")
+local dailyBadge = menuButton("📅", "DAILY", THEME.Gold, "Daily")
+local giftBadge = menuButton("🎁", "GIFTS", THEME.Green, "Gifts")
+local rebirthBadge = menuButton("🔄", "REBIRTH", THEME.Purple, "Rebirth")
+menuButton("🐠", "SHOP", THEME.Pink, "Shop")
+menuButton("🛒", "STORE", THEME.Blue, "Store")
 
 getMore.Activated:Connect(function()
 	Effects.play("Click")
@@ -527,11 +772,23 @@ function Hud.openShop()
 	end
 end
 
+-- 中身の行（角丸の半透明の帯）
+local function rowFrame(parent: Instance, props: { [string]: any }): Frame
+	props.BackgroundColor3 = Color3.fromRGB(5, 25, 55)
+	props.BackgroundTransparency = 0.25
+	props.ZIndex = 11
+	props.Parent = parent
+	local f = new("Frame", props)
+	new("UICorner", { CornerRadius = UDim.new(0, 14), Parent = f })
+	new("UIStroke", { Color = THEME.Stroke, Transparency = 0.7, Thickness = 1.5, Parent = f })
+	return f
+end
+
 -- ----- デイリー -----
 
-local dailyPanel = makePanel("Daily", "DAILY LOGIN BONUS", Vector2.new(460, 330))
+local dailyPanel = makePanel("Daily", "📅", "DAILY LOGIN BONUS", Vector2.new(500, 360), THEME.Gold)
 local dailyInfo = label({
-	Position = UDim2.fromOffset(20, 60),
+	Position = UDim2.fromOffset(20, 70),
 	Size = UDim2.new(1, -40, 0, 34),
 	Text = "",
 	ZIndex = 11,
@@ -541,15 +798,22 @@ local streakDots: { Frame } = {}
 for i = 1, Config.StreakEvery do
 	local d = new("Frame", {
 		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, (i - (Config.StreakEvery + 1) / 2) * 110, 0, 108),
-		Size = UDim2.fromOffset(90, 70),
+		Position = UDim2.new(0.5, (i - (Config.StreakEvery + 1) / 2) * 130, 0, 112),
+		Size = UDim2.fromOffset(112, 92),
 		ZIndex = 11,
 		Parent = dailyPanel,
 	})
-	decorate(d, THEME.Grey, darker(THEME.Grey, 0.6), darker(THEME.Grey, 0.4), 12)
+	decorate(d, THEME.Grey, darker(THEME.Grey, 0.6), darker(THEME.Grey, 0.4), 16)
 	label({
-		Size = UDim2.new(1, -10, 1, -10),
-		Position = UDim2.fromOffset(5, 5),
+		Position = UDim2.fromScale(0.2, 0.05),
+		Size = UDim2.fromScale(0.6, 0.45),
+		Text = if i == Config.StreakEvery then "🎉" else "🎫",
+		ZIndex = 12,
+		Parent = d,
+	})
+	label({
+		Position = UDim2.new(0, 4, 0.52, 0),
+		Size = UDim2.new(1, -8, 0.42, 0),
 		Text = if i == Config.StreakEvery then "DAY " .. i .. "\n+" .. Config.StreakBonus .. " BONUS" else "DAY " .. i,
 		ZIndex = 12,
 		Parent = d,
@@ -557,17 +821,22 @@ for i = 1, Config.StreakEvery do
 	streakDots[i] = d
 end
 label({
-	Position = UDim2.fromOffset(20, 186),
-	Size = UDim2.new(1, -40, 0, 26),
-	Text = string.format("+%d Drop Coins every day. Every %d days in a row: +%d more!", Config.DailyTokens, Config.StreakEvery, Config.StreakBonus),
-	TextColor3 = Color3.fromRGB(180, 220, 255),
+	Position = UDim2.fromOffset(20, 216),
+	Size = UDim2.new(1, -40, 0, 24),
+	Text = string.format(
+		"+%d Drop Coins every day. Every %d days in a row: +%d more!",
+		Config.DailyTokens,
+		Config.StreakEvery,
+		Config.StreakBonus
+	),
+	TextColor3 = THEME.SubText,
 	ZIndex = 11,
 	Parent = dailyPanel,
 })
 local dailyButton = button({
 	AnchorPoint = Vector2.new(0.5, 1),
-	Position = UDim2.new(0.5, 0, 1, -18),
-	Size = UDim2.fromOffset(260, 60),
+	Position = UDim2.new(0.5, 0, 1, -20),
+	Size = UDim2.fromOffset(280, 64),
 	Text = "CLAIM",
 	ZIndex = 11,
 	Parent = dailyPanel,
@@ -580,31 +849,26 @@ end)
 
 -- ----- プレイ時間報酬 -----
 
-local giftPanel = makePanel("Gifts", "PLAYTIME GIFTS", Vector2.new(460, 360))
+local giftPanel = makePanel("Gifts", "🎁", "PLAYTIME GIFTS", Vector2.new(500, 380), THEME.Green)
 type GiftRow = { button: TextButton, info: TextLabel }
 local giftRows: { GiftRow } = {}
 for i, reward in Config.PlayTimeRewards do
-	local y = 60 + (i - 1) * 70
-	local row = new("Frame", {
-		Position = UDim2.fromOffset(20, y),
-		Size = UDim2.new(1, -40, 0, 60),
-		BackgroundColor3 = Color3.fromRGB(10, 30, 60),
-		BackgroundTransparency = 0.3,
-		ZIndex = 11,
-		Parent = giftPanel,
+	local row = rowFrame(giftPanel, {
+		Position = UDim2.fromOffset(20, 72 + (i - 1) * 74),
+		Size = UDim2.new(1, -40, 0, 64),
 	})
-	new("UICorner", { CornerRadius = UDim.new(0, 10), Parent = row })
+	iconCircle(row, 44, THEME.Green, "⏰", UDim2.new(0, 10, 0.5, 0))
 	label({
-		Position = UDim2.fromOffset(12, 6),
-		Size = UDim2.fromOffset(120, 48),
+		Position = UDim2.fromOffset(64, 8),
+		Size = UDim2.fromOffset(110, 48),
 		Text = reward.minutes .. " MIN",
 		TextXAlignment = Enum.TextXAlignment.Left,
 		ZIndex = 12,
 		Parent = row,
 	})
 	local info = label({
-		Position = UDim2.fromOffset(130, 10),
-		Size = UDim2.fromOffset(130, 40),
+		Position = UDim2.fromOffset(170, 14),
+		Size = UDim2.fromOffset(120, 36),
 		Text = "",
 		TextColor3 = Config.Coin.Color,
 		ZIndex = 12,
@@ -612,8 +876,8 @@ for i, reward in Config.PlayTimeRewards do
 	})
 	local b = button({
 		AnchorPoint = Vector2.new(1, 0.5),
-		Position = UDim2.new(1, -8, 0.5, 0),
-		Size = UDim2.fromOffset(140, 46),
+		Position = UDim2.new(1, -10, 0.5, 0),
+		Size = UDim2.fromOffset(140, 48),
 		Text = "",
 		ZIndex = 12,
 		Parent = row,
@@ -626,42 +890,44 @@ end
 
 -- ----- 転生 -----
 
-local rebirthPanel = makePanel("Rebirth", "REBIRTH", Vector2.new(460, 330))
+local rebirthPanel = makePanel("Rebirth", "🔄", "REBIRTH", Vector2.new(500, 360), THEME.Purple)
 local rebirthInfo = label({
-	Position = UDim2.fromOffset(20, 60),
+	Position = UDim2.fromOffset(20, 70),
 	Size = UDim2.new(1, -40, 0, 70),
 	Text = "",
 	ZIndex = 11,
 	Parent = rebirthPanel,
 })
 local barBack = new("Frame", {
-	Position = UDim2.fromOffset(30, 145),
-	Size = UDim2.new(1, -60, 0, 30),
-	BackgroundColor3 = Color3.fromRGB(10, 20, 40),
+	Position = UDim2.fromOffset(30, 156),
+	Size = UDim2.new(1, -60, 0, 34),
+	BackgroundColor3 = Color3.fromRGB(5, 15, 35),
 	ZIndex = 11,
 	Parent = rebirthPanel,
 })
 new("UICorner", { CornerRadius = UDim.new(1, 0), Parent = barBack })
+new("UIStroke", { Color = THEME.Purple, Thickness = 2, Parent = barBack })
 local barFill = new("Frame", {
 	Size = UDim2.fromScale(0, 1),
-	BackgroundColor3 = THEME.Purple,
+	BackgroundColor3 = Color3.new(1, 1, 1),
 	ZIndex = 12,
 	Parent = barBack,
 })
 new("UICorner", { CornerRadius = UDim.new(1, 0), Parent = barFill })
+new("UIGradient", { Color = ColorSequence.new(THEME.Pink, THEME.Purple), Parent = barFill })
 local barText = label({ Size = UDim2.fromScale(1, 1), Text = "", ZIndex = 13, Parent = barBack })
 label({
-	Position = UDim2.fromOffset(20, 186),
-	Size = UDim2.new(1, -40, 0, 40),
+	Position = UDim2.fromOffset(20, 200),
+	Size = UDim2.new(1, -40, 0, 44),
 	Text = "Drop coins to fill the bar. Each rebirth boosts ALL free Drop Coin rewards forever!",
-	TextColor3 = Color3.fromRGB(180, 220, 255),
+	TextColor3 = THEME.SubText,
 	ZIndex = 11,
 	Parent = rebirthPanel,
 })
 local rebirthButton = button({
 	AnchorPoint = Vector2.new(0.5, 1),
-	Position = UDim2.new(0.5, 0, 1, -18),
-	Size = UDim2.fromOffset(260, 60),
+	Position = UDim2.new(0.5, 0, 1, -20),
+	Size = UDim2.fromOffset(280, 64),
 	Text = "REBIRTH",
 	ZIndex = 11,
 	Parent = rebirthPanel,
@@ -675,50 +941,52 @@ end)
 
 -- ----- 景品交換ショップ -----
 
-local shopPanel = makePanel("Shop", "PRIZE EXCHANGE", Vector2.new(720, 500))
+local shopPanel = makePanel("Shop", "🐠", "PRIZE EXCHANGE", Vector2.new(760, 520), THEME.Pink)
 local shopPrize = label({
 	AnchorPoint = Vector2.new(1, 0),
-	Position = UDim2.new(1, -60, 0, 14),
-	Size = UDim2.fromOffset(260, 30),
+	Position = UDim2.new(1, -20, 0, 70),
+	Size = UDim2.fromOffset(280, 32),
 	Text = "",
 	TextXAlignment = Enum.TextXAlignment.Right,
-	TextColor3 = Color3.fromRGB(120, 255, 230),
+	TextColor3 = THEME.Teal,
 	ZIndex = 11,
 	Parent = shopPanel,
 })
 local tabBar = new("Frame", {
-	Position = UDim2.fromOffset(16, 56),
-	Size = UDim2.new(1, -32, 0, 44),
+	Position = UDim2.fromOffset(18, 68),
+	Size = UDim2.new(1, -320, 0, 40),
 	BackgroundTransparency = 1,
 	ZIndex = 11,
 	Parent = shopPanel,
 })
 new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 8), Parent = tabBar })
 local shopScroll = new("ScrollingFrame", {
-	Position = UDim2.fromOffset(16, 108),
-	Size = UDim2.new(1, -32, 1, -124),
+	Position = UDim2.fromOffset(18, 120),
+	Size = UDim2.new(1, -36, 1, -136),
 	BackgroundTransparency = 1,
 	BorderSizePixel = 0,
 	ScrollBarThickness = 8,
+	ScrollBarImageColor3 = THEME.Stroke,
 	AutomaticCanvasSize = Enum.AutomaticSize.Y,
 	CanvasSize = UDim2.new(),
 	ZIndex = 11,
 	Parent = shopPanel,
 })
 new("UIGridLayout", {
-	CellSize = UDim2.fromOffset(160, 170),
-	CellPadding = UDim2.fromOffset(10, 10),
+	CellSize = UDim2.fromOffset(168, 190),
+	CellPadding = UDim2.fromOffset(12, 12),
 	SortOrder = Enum.SortOrder.LayoutOrder,
 	Parent = shopScroll,
 })
+new("UIPadding", { PaddingTop = UDim.new(0, 4), PaddingLeft = UDim.new(0, 4), Parent = shopScroll })
 
 local shopTab = "fish"
 local tabButtons: { [string]: TextButton } = {}
 local renderShop: () -> ()
 
-for _, def in { { "fish", "FISH" }, { "ornament", "DECOR" }, { "cosmetic", "STYLE" } } do
+for _, def in { { "fish", "🐟 FISH" }, { "ornament", "🏰 DECOR" }, { "cosmetic", "✨ STYLE" } } do
 	local key = def[1]
-	local b = button({ Size = UDim2.fromOffset(150, 44), Text = def[2], ZIndex = 12, Parent = tabBar }, THEME.Grey)
+	local b = button({ Size = UDim2.fromOffset(128, 40), Text = def[2], ZIndex = 12, Parent = tabBar }, THEME.Grey)
 	b.Activated:Connect(function()
 		Effects.play("Click")
 		shopTab = key
@@ -727,44 +995,53 @@ for _, def in { { "fish", "FISH" }, { "ornament", "DECOR" }, { "cosmetic", "STYL
 	tabButtons[key] = b
 end
 
-local function shopCard(order: number, title: string, desc: string, color: Color3, buttonText: string, buttonColor: Color3, onClick: () -> ())
+local FISH_ICON = { tetra = "🐟", clown = "🐠", angel = "🐠", koi = "🐟", manta = "🐋" }
+local ORNAMENT_ICON = { coral = "🌸", chest = "💰", torii = "⛩️", castle = "🏰" }
+local COSMETIC_ICON = { aura = "✨", trail = "💫", title = "🏷️" }
+
+local function shopCard(
+	order: number,
+	icon: string,
+	title: string,
+	desc: string,
+	color: Color3,
+	buttonText: string,
+	buttonColor: Color3,
+	onClick: () -> ()
+)
 	local card = new("Frame", { LayoutOrder = order, ZIndex = 12, Parent = shopScroll })
-	decorate(card, Color3.fromRGB(20, 50, 90), Color3.fromRGB(10, 25, 50), darker(color, 0.9), 12)
-	local icon = new("Frame", {
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 10),
-		Size = UDim2.fromOffset(46, 46),
-		BackgroundColor3 = color,
-		ZIndex = 13,
-		Parent = card,
-	})
-	new("UICorner", { CornerRadius = UDim.new(1, 0), Parent = icon })
-	new("UIStroke", { Color = Color3.new(1, 1, 1), Thickness = 2, Parent = icon })
+	decorate(card, Color3.fromRGB(25, 70, 125), Color3.fromRGB(10, 28, 60), color, 16)
+	iconCircle(card, 60, color, icon, UDim2.new(0.5, 0, 0, 10), Vector2.new(0.5, 0))
 	label({
-		Position = UDim2.fromOffset(6, 60),
-		Size = UDim2.new(1, -12, 0, 24),
+		Position = UDim2.fromOffset(8, 76),
+		Size = UDim2.new(1, -16, 0, 24),
 		Text = title,
 		ZIndex = 13,
 		Parent = card,
 	})
 	label({
-		Position = UDim2.fromOffset(6, 84),
-		Size = UDim2.new(1, -12, 0, 30),
+		Position = UDim2.fromOffset(8, 102),
+		Size = UDim2.new(1, -16, 0, 32),
 		Text = desc,
-		TextColor3 = Color3.fromRGB(180, 220, 255),
+		TextColor3 = THEME.SubText,
 		TextWrapped = true,
+		TextStrokeTransparency = 0.9,
 		ZIndex = 13,
 		Parent = card,
 	})
 	local b = button({
 		AnchorPoint = Vector2.new(0.5, 1),
-		Position = UDim2.new(0.5, 0, 1, -8),
-		Size = UDim2.new(1, -16, 0, 40),
+		Position = UDim2.new(0.5, 0, 1, -10),
+		Size = UDim2.new(1, -20, 0, 42),
 		Text = buttonText,
 		ZIndex = 13,
 		Parent = card,
 	}, buttonColor)
 	b.Activated:Connect(onClick)
+end
+
+local function priceText(price: number): string
+	return "💎 " .. Format.number(price)
 end
 
 renderShop = function()
@@ -780,16 +1057,34 @@ renderShop = function()
 	if shopTab == "fish" then
 		for i, key in Config.FishOrder do
 			local def = Config.Fish[key]
-			shopCard(i, def.name, "Swims for 3 days with your name", def.body, Format.number(def.price), if prize >= def.price then THEME.Green else THEME.Grey, function()
-				act("buy", "fish", key)
-			end)
+			shopCard(
+				i,
+				FISH_ICON[key] or "🐟",
+				def.name,
+				"Swims for 3 days with your name",
+				def.body,
+				priceText(def.price),
+				if prize >= def.price then THEME.Green else THEME.Grey,
+				function()
+					act("buy", "fish", key)
+				end
+			)
 		end
 	elseif shopTab == "ornament" then
 		for i, key in Config.OrnamentOrder do
 			local def = Config.Ornaments[key]
-			shopCard(i, def.name, "Decorates the tank floor for 24h", def.color, Format.number(def.price), if prize >= def.price then THEME.Green else THEME.Grey, function()
-				act("buy", "ornament", key)
-			end)
+			shopCard(
+				i,
+				ORNAMENT_ICON[key] or "🏰",
+				def.name,
+				"Decorates the tank floor for 24h",
+				def.color,
+				priceText(def.price),
+				if prize >= def.price then THEME.Green else THEME.Grey,
+				function()
+					act("buy", "ornament", key)
+				end
+			)
 		end
 	else
 		local cos = if snap then snap.cosmetics else { owned = {}, aura = "", trail = "", title = "" }
@@ -809,10 +1104,10 @@ renderShop = function()
 			elseif owned then
 				text, color = "EQUIP", THEME.Blue
 			else
-				text, color = Format.number(def.price), if prize >= def.price then THEME.Green else THEME.Grey
+				text, color = priceText(def.price), if prize >= def.price then THEME.Green else THEME.Grey
 			end
 			local kindName = if def.kind == "aura" then "Head aura" elseif def.kind == "trail" then "Trail" else "Title"
-			shopCard(order, def.name, kindName, def.color, text, color, function()
+			shopCard(order, COSMETIC_ICON[def.kind] or "✨", def.name, kindName, def.color, text, color, function()
 				if owned then
 					act("equip", key)
 				else
@@ -825,22 +1120,26 @@ end
 
 -- ----- Robux ストア -----
 
-local storePanel = makePanel("Store", "STORE", Vector2.new(720, 470))
+local storePanel = makePanel("Store", "🛒", "STORE", Vector2.new(740, 500), THEME.Blue)
 local storeList = new("ScrollingFrame", {
-	Position = UDim2.fromOffset(16, 60),
-	Size = UDim2.new(1, -32, 1, -76),
+	Position = UDim2.fromOffset(18, 72),
+	Size = UDim2.new(1, -36, 1, -88),
 	BackgroundTransparency = 1,
 	BorderSizePixel = 0,
 	ScrollBarThickness = 8,
+	ScrollBarImageColor3 = THEME.Stroke,
 	AutomaticCanvasSize = Enum.AutomaticSize.Y,
 	CanvasSize = UDim2.new(),
 	ZIndex = 11,
 	Parent = storePanel,
 })
-new("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder, Parent = storeList })
+new("UIListLayout", { Padding = UDim.new(0, 10), SortOrder = Enum.SortOrder.LayoutOrder, Parent = storeList })
+new("UIPadding", { PaddingTop = UDim.new(0, 4), PaddingLeft = UDim.new(0, 4), Parent = storeList })
 
 type StoreRow = { button: TextButton, kind: string, key: string }
 local storeRows: { StoreRow } = {}
+
+local STORE_ICON = { Tokens10 = "🎫", Tokens50 = "💰", GoldCoin = "🌟", DailyX2 = "📅", AimGuide = "🎯" }
 
 local function buyItem(kind: string, key: string)
 	Effects.play("Click")
@@ -861,34 +1160,37 @@ local function buyItem(kind: string, key: string)
 end
 
 local function storeRow(order: number, kind: string, key: string, item: any)
+	local accent = if kind == "pass" then THEME.Purple else THEME.Gold
 	local row = new("Frame", {
 		LayoutOrder = order,
-		Size = UDim2.new(1, -12, 0, 76),
+		Size = UDim2.new(1, -14, 0, 84),
 		ZIndex = 12,
 		Parent = storeList,
 	})
-	decorate(row, Color3.fromRGB(20, 50, 90), Color3.fromRGB(10, 25, 50), THEME.Stroke, 12)
+	decorate(row, Color3.fromRGB(25, 70, 125), Color3.fromRGB(10, 28, 60), accent, 16)
+	iconCircle(row, 60, accent, STORE_ICON[key] or "⭐", UDim2.new(0, 12, 0.5, 0))
 	label({
-		Position = UDim2.fromOffset(14, 6),
-		Size = UDim2.new(1, -200, 0, 32),
+		Position = UDim2.fromOffset(86, 10),
+		Size = UDim2.new(1, -280, 0, 32),
 		Text = item.name .. (if kind == "pass" then "  [PASS]" else ""),
 		TextXAlignment = Enum.TextXAlignment.Left,
 		ZIndex = 13,
 		Parent = row,
 	})
 	label({
-		Position = UDim2.fromOffset(14, 40),
-		Size = UDim2.new(1, -200, 0, 26),
+		Position = UDim2.fromOffset(86, 44),
+		Size = UDim2.new(1, -280, 0, 26),
 		Text = item.description,
 		TextXAlignment = Enum.TextXAlignment.Left,
-		TextColor3 = Color3.fromRGB(180, 220, 255),
+		TextColor3 = THEME.SubText,
+		TextStrokeTransparency = 0.9,
 		ZIndex = 13,
 		Parent = row,
 	})
 	local b = button({
 		AnchorPoint = Vector2.new(1, 0.5),
-		Position = UDim2.new(1, -10, 0.5, 0),
-		Size = UDim2.fromOffset(160, 52),
+		Position = UDim2.new(1, -12, 0.5, 0),
+		Size = UDim2.fromOffset(170, 56),
 		Text = item.priceLabel,
 		ZIndex = 13,
 		Parent = row,
@@ -917,8 +1219,8 @@ end
 -- 交換所の ProximityPrompt（サーバーが作る）を押したらショップを開く
 task.spawn(function()
 	local worldFolder = workspace:WaitForChild("AquaWorld", 30)
-	local counter = worldFolder and worldFolder:WaitForChild("ShopCounter", 30)
-	local prompt = counter and counter:WaitForChild("ShopPrompt", 30) :: ProximityPrompt?
+	local counterPart = worldFolder and worldFolder:WaitForChild("ShopCounter", 30)
+	local prompt = counterPart and counterPart:WaitForChild("ShopPrompt", 30) :: ProximityPrompt?
 	if prompt then
 		prompt.Triggered:Connect(function()
 			Hud.openShop()
@@ -935,21 +1237,21 @@ local function refreshTimers()
 	local elapsed = os.clock() - syncClock
 
 	-- デイリー
-	local today = snap.nextDailyStreak
+	local nextDay = snap.nextDailyStreak
 	dailyInfo.Text = if snap.dailyReady
-		then string.format("Day %d reward: +%d Drop Coins", today, snap.nextDailyAmount)
+		then string.format("Day %d reward: +%d Drop Coins", nextDay, snap.nextDailyAmount)
 		else string.format("Streak: %d day(s). Next bonus in %s", snap.streak, Format.clock(snap.secondsToNextDay - elapsed))
-	local cycleDay = ((if snap.dailyReady then today else snap.streak) - 1) % Config.StreakEvery + 1
+	local cycleDay = ((if snap.dailyReady then nextDay else snap.streak) - 1) % Config.StreakEvery + 1
 	for i, d in streakDots do
-		local reached = i <= cycleDay and (snap.dailyReady and i < cycleDay or not snap.dailyReady)
 		local current = snap.dailyReady and i == cycleDay
+		local reached = if snap.dailyReady then i < cycleDay else i <= cycleDay
 		local color = if current then THEME.Gold elseif reached then THEME.Green else THEME.Grey
 		local grad = d:FindFirstChildOfClass("UIGradient")
 		if grad then
-			grad.Color = ColorSequence.new(color, darker(color, 0.6))
+			grad.Color = ColorSequence.new(lighter(color, 0.15), darker(color, 0.55))
 		end
 	end
-	dailyButton.Text = if snap.dailyReady then "CLAIM" else Format.clock(snap.secondsToNextDay - elapsed)
+	dailyButton.Text = if snap.dailyReady then "CLAIM" else "⏳ " .. Format.clock(snap.secondsToNextDay - elapsed)
 	setButtonColor(dailyButton, if snap.dailyReady then THEME.Green else THEME.Grey)
 	dailyBadge.Visible = snap.dailyReady
 
@@ -959,11 +1261,11 @@ local function refreshTimers()
 	for i, row in giftRows do
 		local reward = Config.PlayTimeRewards[i]
 		local amount = Economy.playTimeTokens(i, snap.rebirths)
-		row.info.Text = "+" .. amount .. " coins"
+		row.info.Text = "🎫 +" .. amount
 		local claimed = snap.playClaimed[tostring(i)] == true
 		local left = reward.minutes * 60 - played
 		if claimed then
-			row.button.Text = "CLAIMED"
+			row.button.Text = "✓ CLAIMED"
 			setButtonColor(row.button, THEME.Grey)
 		elseif left <= 0 then
 			row.button.Text = "CLAIM"
@@ -981,19 +1283,20 @@ function Hud.applySync(newSnap: any)
 	local prevPrize = if snap then snap.prize else nil
 	snap = newSnap
 	syncClock = os.clock()
-	tokensLabel.Text = Format.number(snap.tokens)
-	goldLabel.Text = Format.number(snap.goldCoins)
-	prizeLabel.Text = Format.number(snap.prize)
-	shopPrize.Text = "Prize Coins: " .. Format.number(snap.prize)
+	tokensCounter.set(snap.tokens)
+	goldCounter.set(snap.goldCoins)
+	prizeCounter.set(snap.prize)
+	shopPrize.Text = "💎 " .. Format.number(snap.prize)
 	refreshGoldToggle()
 
 	-- 転生
 	local need = snap.rebirthNeed
 	local progress = math.min(snap.dropsSinceRebirth, need)
-	barFill.Size = UDim2.fromScale(progress / need, 1)
+	TweenService:Create(barFill, TweenInfo.new(0.4, Enum.EasingStyle.Quad), { Size = UDim2.fromScale(progress / need, 1) })
+		:Play()
 	barText.Text = string.format("%d / %d drops", progress, need)
 	rebirthInfo.Text = string.format(
-		"Rebirths: %d\nFree coin bonus: +%d%%  ->  +%d%%",
+		"Rebirths: %d\nFree coin bonus: +%d%%  →  +%d%%",
 		snap.rebirths,
 		math.floor((snap.bonusMult - 1) * 100 + 0.5),
 		math.floor((snap.nextBonusMult - 1) * 100 + 0.5)
@@ -1005,7 +1308,7 @@ function Hud.applySync(newSnap: any)
 	for _, row in storeRows do
 		if row.kind == "pass" then
 			local has = snap.passes[row.key] == true
-			row.button.Text = if has then "OWNED" else Monetization.GamePasses[row.key].priceLabel
+			row.button.Text = if has then "✓ OWNED" else Monetization.GamePasses[row.key].priceLabel
 			setButtonColor(row.button, if has then THEME.Grey else THEME.Green)
 		end
 	end
@@ -1034,12 +1337,17 @@ task.spawn(function()
 	end
 end)
 
--- メインボタンをゆっくり脈打たせる（地上では「デッキへ」を目立たせる）
+-- 光る縁をゆっくり回す・地上では「デッキへ」ボタンをふわふわ脈打たせる
+local clock = 0
 RunService.RenderStepped:Connect(function(dt)
-	pulse += dt
+	clock += dt
+	local rot = (clock * 60) % 360
+	for _, g in spinningGradients do
+		g.Rotation = rot
+	end
 	local s = mainButton:FindFirstChildOfClass("UIScale")
-	if s and mode == "floor" and s.Scale > 0.95 then
-		s.Scale = 1 + 0.04 * math.sin(pulse * 4)
+	if s and mode == "floor" and s.Scale > 0.95 and s.Scale < 1.05 then
+		s.Scale = 1 + 0.035 * math.sin(clock * 4)
 	end
 end)
 

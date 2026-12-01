@@ -45,8 +45,9 @@
           "Anchored": true,
           "Size": [700, 2, 700],
           "Position": [0, -1, 0],
-          "Color": [0.08, 0.12, 0.2],
+          "Color": [0.14, 0.32, 0.46],
           "Material": "SmoothPlastic",
+          "Reflectance": 0.15,
           "TopSurface": "Smooth",
           "BottomSurface": "Smooth"
         }
@@ -56,7 +57,7 @@
         "$properties": {
           "Anchored": true,
           "Size": [12, 1, 12],
-          "Position": [0, 0.5, 150],
+          "Position": [0, 0.5, 88],
           "Color": [0.1, 0.8, 0.95],
           "Material": "Neon",
           "Duration": 0,

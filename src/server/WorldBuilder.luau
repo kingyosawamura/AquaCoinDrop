@@ -4,6 +4,7 @@
 	  - 水槽のてっぺんを一周する投下デッキ（足場 + 落下防止の透明手すり）
 	  - 地上のワープパッド / デッキの戻りパッド
 	  - JACKPOT 看板・歴代アクアリウム貢献者ボード・景品交換所
+	  - 幻想的な水族館の飾り（光る玉・床の光る輪・漂う光の粒）
 
 	■ 手すりや水槽の壁について
 	  見た目のガラスは CanCollide / CanQuery をオフにして、当たり判定は完全に透明な別パーツにしている。
@@ -200,12 +201,15 @@ local function buildTank(folder: Folder): BasePart
 	local height = TANK.Height
 	local midY = (floorY + topY) / 2
 
-	-- 台座
+	local gap = Config.SurfaceGap
+
+	-- 台座（上の面は砂の面より少し下げて、同じ高さに 2 つの面が重ならないようにする）
+	local pedestalTop = floorY - gap * 3
 	part({
 		Name = "Pedestal",
 		Shape = Enum.PartType.Cylinder,
-		Size = Vector3.new(floorY, TANK.PedestalRadius * 2, TANK.PedestalRadius * 2),
-		CFrame = cylinderCFrame(Vector3.new(CENTER.X, CENTER.Y + floorY / 2, CENTER.Z)),
+		Size = Vector3.new(pedestalTop - CENTER.Y, TANK.PedestalRadius * 2, TANK.PedestalRadius * 2),
+		CFrame = cylinderCFrame(Vector3.new(CENTER.X, (CENTER.Y + pedestalTop) / 2, CENTER.Z)),
 		Color = Color3.fromRGB(25, 35, 60),
 		Parent = folder,
 	})
@@ -225,25 +229,89 @@ local function buildTank(folder: Folder): BasePart
 		Parent = folder,
 	})
 
-	-- 水（見た目だけ）
+	-- 水（見た目だけ）。底は砂の面より少し上から始める（同じ高さだとちらつくため）
+	local waterBottom = floorY + gap
+	local waterHeight = topY - waterBottom
 	local water = visual({
 		Name = "Water",
 		Shape = Enum.PartType.Cylinder,
-		Size = Vector3.new(height, TANK.Radius * 2, TANK.Radius * 2),
-		CFrame = cylinderCFrame(Vector3.new(CENTER.X, midY, CENTER.Z)),
+		Size = Vector3.new(waterHeight, TANK.Radius * 2, TANK.Radius * 2),
+		CFrame = cylinderCFrame(Vector3.new(CENTER.X, waterBottom + waterHeight / 2, CENTER.Z)),
 		Color = TANK.WaterColor,
 		Transparency = TANK.WaterTransparency,
+		Material = Enum.Material.SmoothPlastic,
+		CastShadow = false,
+		Parent = folder,
+	})
+
+	-- ガラスの筒（水の外側）
+	local glass = TANK.Glass
+	local glassR = TANK.Radius + glass.Thickness
+	visual({
+		Name = "Glass",
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(waterHeight, glassR * 2, glassR * 2),
+		CFrame = cylinderCFrame(Vector3.new(CENTER.X, waterBottom + waterHeight / 2, CENTER.Z)),
+		Color = glass.Color,
+		Transparency = glass.Transparency,
+		Reflectance = glass.Reflectance,
 		Material = Enum.Material.Glass,
 		CastShadow = false,
 		Parent = folder,
 	})
+	-- 縦の枠
+	for k = 0, glass.FrameCount - 1 do
+		local a = k / glass.FrameCount * math.pi * 2
+		local dir = Vector3.new(math.cos(a), 0, math.sin(a))
+		local pos = Vector3.new(CENTER.X, waterBottom + waterHeight / 2, CENTER.Z) + dir * (glassR + 0.2)
+		visual({
+			Name = "GlassFrame",
+			Size = Vector3.new(glass.FrameWidth, waterHeight, 0.5),
+			CFrame = CFrame.lookAt(pos, pos + dir),
+			Color = glass.FrameColor,
+			Material = Enum.Material.Neon,
+			Transparency = 0.35,
+			Parent = folder,
+		})
+	end
+	-- 光の映り込みの筋（白い半透明の細い帯。太さと長さを変えてガラスらしく見せる）
+	for k = 0, glass.StreakCount - 1 do
+		local a = (k + 0.37) / glass.StreakCount * math.pi * 2
+		local dir = Vector3.new(math.cos(a), 0, math.sin(a))
+		local width = glass.StreakWidths[k % #glass.StreakWidths + 1]
+		local h = waterHeight * (0.55 + 0.4 * ((k * 7) % 5) / 4)
+		local y = waterBottom + waterHeight / 2 + ((k * 13) % 7 - 3) * waterHeight * 0.05
+		local pos = Vector3.new(CENTER.X, y, CENTER.Z) + dir * (glassR + 0.1)
+		visual({
+			Name = "GlassStreak",
+			Size = Vector3.new(width, h, 0.2),
+			CFrame = CFrame.lookAt(pos, pos + dir),
+			Color = Color3.new(1, 1, 1),
+			Material = Enum.Material.Neon,
+			Transparency = glass.StreakTransparency,
+			CastShadow = false,
+			Parent = folder,
+		})
+	end
 
 	-- 当たり判定（透明）。地上のプレイヤーが水槽に入り込まないように
 	part({
 		Name = "TankCollider",
 		Shape = Enum.PartType.Cylinder,
-		Size = Vector3.new(height, TANK.Radius * 2 + 1, TANK.Radius * 2 + 1),
+		Size = Vector3.new(height, (TANK.Radius + TANK.Glass.Thickness + 1) * 2, (TANK.Radius + TANK.Glass.Thickness + 1) * 2),
 		CFrame = cylinderCFrame(Vector3.new(CENTER.X, midY, CENTER.Z)),
+		Transparency = 1,
+		CanQuery = false,
+		Parent = folder,
+	})
+
+	-- 水槽の真上に入れないようにする見えない壁（水面からデッキの手すりより高くまで）
+	local blockerHeight = Config.TopBlockerHeight
+	part({
+		Name = "TopBlocker",
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(blockerHeight, Config.Deck.InnerRadius * 2, Config.Deck.InnerRadius * 2),
+		CFrame = cylinderCFrame(Vector3.new(CENTER.X, topY + blockerHeight / 2, CENTER.Z)),
 		Transparency = 1,
 		CanQuery = false,
 		Parent = folder,
@@ -251,7 +319,7 @@ local function buildTank(folder: Folder): BasePart
 
 	-- ネオンの縁（上・下・途中）
 	for _, frac in { 0, 0.25, 0.5, 0.75, 1 } do
-		ring(folder, TANK.Radius + 0.4, floorY + height * frac, 0.6, if frac == 0 or frac == 1 then 1.2 else 0.5, 64, {
+		ring(folder, TANK.Radius + TANK.Glass.Thickness + 0.4, floorY + height * frac, 0.6, if frac == 0 or frac == 1 then 1.2 else 0.5, 64, {
 			Color = Color3.fromRGB(120, 230, 255),
 			Material = Enum.Material.Neon,
 		})
@@ -295,9 +363,9 @@ local function buildTank(folder: Folder): BasePart
 			Parent = folder,
 		})
 		local light = Instance.new("PointLight")
-		light.Range = 60
-		light.Brightness = 1.5
-		light.Color = Color3.fromRGB(80, 190, 255)
+		light.Range = TANK.LightRange
+		light.Brightness = TANK.LightBrightness
+		light.Color = TANK.LightColor
 		light.Parent = holder
 	end
 
@@ -367,9 +435,103 @@ local function buildDeck(folder: Folder): (BasePart, CFrame)
 	return downPad, arrive
 end
 
+-- 幻想的な水族館の飾り: 光る玉（クラゲ）・床の光る輪・漂う光の粒・台座からの明かり
+local function buildDecor(folder: Folder)
+	local cfg = Config.Decor
+	local rng = Random.new(2024) -- 毎回同じ配置にする
+
+	for i = 1, cfg.OrbCount do
+		local a = (i - 1) / cfg.OrbCount * math.pi * 2 + rng:NextNumber() * 0.3
+		local r = cfg.OrbRadiusMin + (cfg.OrbRadiusMax - cfg.OrbRadiusMin) * rng:NextNumber()
+		local h = cfg.OrbHeightMin + (cfg.OrbHeightMax - cfg.OrbHeightMin) * rng:NextNumber()
+		local size = cfg.OrbSizeMin + (cfg.OrbSizeMax - cfg.OrbSizeMin) * rng:NextNumber()
+		local color = cfg.OrbColors[(i - 1) % #cfg.OrbColors + 1]
+		local orb = visual({
+			Name = "GlowOrb",
+			Shape = Enum.PartType.Ball,
+			Size = Vector3.one * size,
+			CFrame = CFrame.new(CENTER.X + math.cos(a) * r, h, CENTER.Z + math.sin(a) * r),
+			Color = color,
+			Material = Enum.Material.Neon,
+			Transparency = 0.25,
+			Parent = folder,
+		})
+		local light = Instance.new("PointLight")
+		light.Range = cfg.OrbLightRange
+		light.Brightness = cfg.OrbLightBrightness
+		light.Color = color
+		light.Parent = orb
+		-- クラゲの足のように、下へ光の粒がこぼれる
+		local drip = Instance.new("ParticleEmitter")
+		drip.EmissionDirection = Enum.NormalId.Bottom
+		drip.Rate = 6
+		drip.Speed = NumberRange.new(1, 2.5)
+		drip.Lifetime = NumberRange.new(2, 3.5)
+		drip.SpreadAngle = Vector2.new(15, 15)
+		drip.LightEmission = 1
+		drip.Size = NumberSequence.new(size * 0.12, 0)
+		drip.Transparency = NumberSequence.new(0.2, 1)
+		drip.Color = ColorSequence.new(color)
+		drip.Parent = orb
+	end
+
+	for _, r in cfg.FloorRings do
+		ring(folder, r, 0.05, 0.8, 0.1, math.max(48, math.floor(r * 0.8)), {
+			Color = cfg.FloorRingColor,
+			Material = Enum.Material.Neon,
+			Transparency = 0.3,
+		})
+	end
+
+	local area = cfg.PlanktonArea
+	local plankton = visual({
+		Name = "Plankton",
+		Size = area,
+		CFrame = CFrame.new(CENTER.X, cfg.PlanktonHeight, CENTER.Z),
+		Transparency = 1,
+		Parent = folder,
+	})
+	local specks = Instance.new("ParticleEmitter")
+	specks.Shape = Enum.ParticleEmitterShape.Box
+	specks.ShapeStyle = Enum.ParticleEmitterShapeStyle.Volume
+	specks.Rate = cfg.PlanktonRate
+	specks.Speed = NumberRange.new(0.3, 1)
+	specks.SpreadAngle = Vector2.new(180, 180)
+	specks.Lifetime = NumberRange.new(8, 14)
+	specks.LightEmission = 1
+	specks.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0),
+		NumberSequenceKeypoint.new(0.3, 0.35),
+		NumberSequenceKeypoint.new(1, 0),
+	})
+	specks.Color = ColorSequence.new(cfg.PlanktonColor)
+	specks.Parent = plankton
+
+	for k = 1, cfg.BaseLightCount do
+		local a = (k - 0.5) / cfg.BaseLightCount * math.pi * 2
+		local holder = visual({
+			Name = "BaseLight",
+			Size = Vector3.new(2, 1, 2),
+			CFrame = CFrame.new(
+				CENTER.X + math.cos(a) * (TANK.PedestalRadius + 3),
+				0.5,
+				CENTER.Z + math.sin(a) * (TANK.PedestalRadius + 3)
+			),
+			Color = cfg.BaseLightColor,
+			Material = Enum.Material.Neon,
+			Parent = folder,
+		})
+		local light = Instance.new("PointLight")
+		light.Range = cfg.BaseLightRange
+		light.Brightness = cfg.BaseLightBrightness
+		light.Color = cfg.BaseLightColor
+		light.Parent = holder
+	end
+end
+
 local function buildShop(folder: Folder)
 	local pos = Config.Lobby.ShopBooth
-	local spawnPos = Vector3.new(0, pos.Y, 150)
+	local spawnPos = Config.Lobby.Spawn
 	local facing = CFrame.lookAt(pos, Vector3.new(spawnPos.X, pos.Y, spawnPos.Z))
 	local counter = part({
 		Name = "ShopCounter",
@@ -428,7 +590,7 @@ function WorldBuilder.build(): World
 		Color3.fromRGB(0, 230, 255)
 	)
 
-	local spawnPos = Vector3.new(0, 0, 150)
+	local spawnPos = Config.Lobby.Spawn
 	local _, jackpotBody =
 		board(folder, "JackpotBoard", Config.Lobby.JackpotBoard, spawnPos, "JACKPOT", Color3.fromRGB(255, 210, 60))
 	local jackpotLabel = Instance.new("TextLabel")
@@ -464,6 +626,7 @@ function WorldBuilder.build(): World
 	layout.Parent = contributorBody
 
 	buildShop(folder)
+	buildDecor(folder)
 
 	local pileFolder = Instance.new("Folder")
 	pileFolder.Name = "CoinPile"

@@ -35,8 +35,24 @@ Config.Tank = {
 	FloorY = 4, -- 水槽の底（皿やコインが乗る面）の高さ
 	Height = 300, -- 水の高さ（約 84 m）
 	PedestalRadius = 52,
-	WaterColor = Color3.fromRGB(40, 150, 230),
-	WaterTransparency = 0.72,
+	WaterColor = Color3.fromRGB(70, 200, 255),
+	WaterTransparency = 0.7,
+	-- 水の外側のガラスの筒（縦の枠と、光の映り込みの筋でガラスの面を見せる）
+	Glass = {
+		Thickness = 0.6, -- 水の外側にどれだけ厚くするか
+		Color = Color3.fromRGB(200, 240, 255),
+		Transparency = 0.82,
+		Reflectance = 0.3,
+		FrameCount = 12, -- 縦の枠の本数
+		FrameWidth = 0.9,
+		FrameColor = Color3.fromRGB(170, 230, 255),
+		StreakCount = 24, -- 映り込みの白い筋の本数
+		StreakWidths = { 0.5, 1.4, 0.8 },
+		StreakTransparency = 0.8,
+	},
+	LightColor = Color3.fromRGB(110, 225, 255), -- 水槽の中の明かり
+	LightBrightness = 3,
+	LightRange = 70,
 	FeverColor = Color3.fromRGB(255, 200, 40),
 	FeverSeconds = 10,
 	BubbleRate = 25,
@@ -49,19 +65,21 @@ Config.Deck = {
 	Segments = 48,
 	Thickness = 2,
 	RailHeight = 10, -- ジャンプで越えられない高さ
-	Color = Color3.fromRGB(30, 50, 80),
+	Color = Color3.fromRGB(60, 110, 160),
 	ArriveAngle = 90, -- エレベーターで着く位置（度。90 = +Z 側 = スポーン側）
 	DownPadAngle = 0, -- 地上へ戻るパッドの位置（度）
 }
 
 -- ===== 地上フロアの配置 =====
 Config.Lobby = {
-	UpPad = Vector3.new(0, 0, 100), -- デッキへ上がるワープパッド
+	-- スポーン地点（水槽のすぐ前の床）。default.project.json の LobbySpawn の Position と同じ値にしておく
+	Spawn = Vector3.new(0, 0, 88),
+	UpPad = Vector3.new(30, 0, 76), -- デッキへ上がるワープパッド（スポーンの右前）
 	PadSize = Vector3.new(14, 1, 14),
 	ViewRadius = 60, -- 投げたあとにワープする観覧位置（水槽の中心からの距離）
-	ShopBooth = Vector3.new(-48, 0, 112),
-	JackpotBoard = Vector3.new(-80, 0, 70),
-	ContributorBoard = Vector3.new(80, 0, 70),
+	ShopBooth = Vector3.new(-34, 0, 98),
+	JackpotBoard = Vector3.new(-78, 0, 48),
+	ContributorBoard = Vector3.new(78, 0, 48),
 	BoardSize = Vector2.new(44, 30),
 }
 
@@ -103,7 +121,7 @@ Config.Jackpot = {
 Config.Plates = {
 	{
 		kind = "silver",
-		radius = 8,
+		radius = 5,
 		mult = 1,
 		color = Color3.fromRGB(220, 230, 240),
 		ampX = 22,
@@ -115,7 +133,7 @@ Config.Plates = {
 	},
 	{
 		kind = "silver",
-		radius = 8,
+		radius = 5,
 		mult = 1,
 		color = Color3.fromRGB(220, 230, 240),
 		ampX = 18,
@@ -127,7 +145,7 @@ Config.Plates = {
 	},
 	{
 		kind = "gold",
-		radius = 4.5,
+		radius = 3,
 		mult = 2,
 		color = Color3.fromRGB(255, 200, 40),
 		ampX = 24,
@@ -139,7 +157,7 @@ Config.Plates = {
 	},
 	{
 		kind = "rainbow",
-		radius = 2.2,
+		radius = 1.5,
 		mult = 5,
 		color = Color3.fromRGB(255, 255, 255),
 		ampX = 20,
@@ -154,7 +172,10 @@ Config.Plates = {
 		chance = 0.35,
 	},
 }
+-- 2 つの面が同じ高さで重なると、描画がちらつく（Z ファイティング）。少しずらす量
+Config.SurfaceGap = 0.06
 Config.PlateHover = 0.8 -- 皿が底からどれだけ浮いているか
+Config.TopBlockerHeight = 60 -- 水槽の真上に入れないようにする見えない壁の高さ
 Config.RainbowTitle = "rainbow_legend"
 
 -- ===== 水中ギミック =====
@@ -174,6 +195,17 @@ Config.Prisms = {
 	{ height = 0.38, radius = 4.5, amp = 24, speed = 0.33, phase = 1.7, angle = 120 },
 }
 Config.PrismKick = 4 -- 分裂したコインが左右に離れる速さ
+
+-- リング通過・分裂の演出
+Config.GimmickFx = {
+	FlashSeconds = 0.8, -- リングが白く光ってふくらむ時間
+	FlashScale = 0.35, -- ふくらむ量（1 + これ）
+	BurstCount = 70,
+	BurstSize = 2.4, -- 遠く（地上）からでも見える大きさの粒
+	StreamCount = 40, -- 流れの向きに飛ぶ粒
+	StreamSpeed = 30,
+	TextSeconds = 1.4,
+}
 
 -- ===== 投下コインの配布 =====
 Config.FirstPlayTokens = 10
@@ -247,26 +279,63 @@ Config.Cosmetics = {
 }
 
 -- ===== 演出 =====
+-- 幻想的な水族館: 夕暮れのあとの青紫の空 + 明るめの環境光 + 強めのブルーム
 Config.Lighting = {
-	ClockTime = 20.5,
+	ClockTime = 19.2,
 	GeographicLatitude = 30,
-	Brightness = 2,
-	Ambient = Color3.fromRGB(40, 60, 90),
-	OutdoorAmbient = Color3.fromRGB(70, 100, 140),
+	Brightness = 3,
+	ExposureCompensation = 0.5, -- 画面全体の明るさ
+	EnvironmentDiffuseScale = 1,
+	EnvironmentSpecularScale = 1,
+	Ambient = Color3.fromRGB(110, 140, 190),
+	OutdoorAmbient = Color3.fromRGB(140, 175, 225),
 	Atmosphere = {
-		Density = 0.22,
-		Color = Color3.fromRGB(90, 160, 220),
-		Decay = Color3.fromRGB(20, 40, 90),
-		Glare = 0.2,
-		Haze = 1.5,
+		Density = 0.3,
+		Color = Color3.fromRGB(140, 205, 255),
+		Decay = Color3.fromRGB(90, 80, 200),
+		Glare = 0.4,
+		Haze = 1.2,
 	},
-	Bloom = { Intensity = 0.9, Size = 28, Threshold = 0.9 },
+	Bloom = { Intensity = 1.2, Size = 32, Threshold = 0.85 },
 	ColorCorrection = {
-		Brightness = 0.03,
-		Contrast = 0.12,
-		Saturation = 0.2,
-		TintColor = Color3.fromRGB(230, 245, 255),
+		Brightness = 0.05,
+		Contrast = 0.1,
+		Saturation = 0.25,
+		TintColor = Color3.fromRGB(225, 240, 255),
 	},
+}
+
+-- 広場の飾り（すべてパーツとパーティクル）
+Config.Decor = {
+	-- 宙に浮かぶクラゲのような光る玉
+	OrbCount = 16,
+	OrbRadiusMin = 80, -- 水槽の中心からの距離
+	OrbRadiusMax = 150,
+	OrbHeightMin = 14,
+	OrbHeightMax = 34,
+	OrbSizeMin = 3,
+	OrbSizeMax = 6,
+	OrbColors = {
+		Color3.fromRGB(110, 230, 255),
+		Color3.fromRGB(255, 140, 220),
+		Color3.fromRGB(170, 130, 255),
+		Color3.fromRGB(120, 255, 200),
+	},
+	OrbLightRange = 32,
+	OrbLightBrightness = 2,
+	-- 床の光る輪（水槽の中心からの半径）
+	FloorRings = { 70, 96, 128, 165 },
+	FloorRingColor = Color3.fromRGB(90, 220, 255),
+	-- 空中を漂う光の粒（プランクトン）
+	PlanktonArea = Vector3.new(360, 60, 360),
+	PlanktonHeight = 32,
+	PlanktonRate = 60,
+	PlanktonColor = Color3.fromRGB(170, 240, 255),
+	-- 台座のまわりから水槽を照らす明かり
+	BaseLightCount = 8,
+	BaseLightColor = Color3.fromRGB(120, 220, 255),
+	BaseLightBrightness = 4,
+	BaseLightRange = 45,
 }
 
 Config.Shake = {

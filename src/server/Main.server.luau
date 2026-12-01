@@ -8,6 +8,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Config = require(ReplicatedStorage.Shared.Config)
 local Economy = require(ReplicatedStorage.Shared.Economy)
+local TankSim = require(ReplicatedStorage.Shared.TankSim)
 local LightingSetup = require(script.Parent.LightingSetup)
 local WorldBuilder = require(script.Parent.WorldBuilder)
 local PlayerData = require(script.Parent.PlayerData)
@@ -88,6 +89,26 @@ end
 
 hookPad(world.upPad, toDeck)
 hookPad(world.downPad, toFloor)
+
+-- 水槽の真上に入り込んだ人はデッキへ戻す（見えない壁をすり抜けたときの保険）
+task.spawn(function()
+	local topY = TankSim.topY()
+	local limit = Config.Deck.InnerRadius - 1
+	while true do
+		task.wait(0.5)
+		for _, player in Players:GetPlayers() do
+			local char = player.Character
+			local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+			if root then
+				local p = root.Position
+				local r = Vector2.new(p.X - CENTER.X, p.Z - CENTER.Z).Magnitude
+				if r < limit and p.Y > topY - 10 then
+					toDeck(player)
+				end
+			end
+		end
+	end
+end)
 
 -- ===== クライアントへの状態同期 =====
 

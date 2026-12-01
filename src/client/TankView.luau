@@ -201,14 +201,34 @@ function TankView.addCoin(payload: any)
 	coins[payload.id] = view
 end
 
+local FX = Config.GimmickFx
+local ringFlash: { [number]: number } = {} -- リング番号 → 光り始めた時刻
+local prismFlash: { [number]: number } = {}
+
 local function onEvent(view: CoinView, ev: any, pos: Vector3)
+	local now = workspace:GetServerTimeNow()
 	if ev.kind == "ring" then
-		local color = Config.Rings[ev.index].color
-		Effects.burst(pos, color, 25)
-		Effects.ring(pos, color, 16)
+		local ring = Config.Rings[ev.index]
+		local center = TankSim.ringCenter(ev.index, now)
+		local flow = TankSim.ringFlow(ev.index, now)
+		ringFlash[ev.index] = os.clock()
+		-- リングと同じ大きさの衝撃波 + 大きな光の粒 + 流れの向きに飛ぶ粒 + 文字
+		Effects.ring(center, ring.color, ring.radius * 2 + 8)
+		Effects.ring(center, Color3.new(1, 1, 1), ring.radius * 2 + 16)
+		Effects.burst(pos, ring.color, FX.BurstCount, FX.BurstSize)
+		Effects.stream(pos, flow, ring.color, FX.StreamCount, FX.StreamSpeed, FX.BurstSize * 0.7)
+		Effects.floatText(pos + Vector3.new(0, 3, 0), "CURRENT!", ring.color, FX.TextSeconds)
 		Effects.playAt("Ring", pos)
+		if view.mine then
+			Effects.shake(Config.Shake.Throw)
+		end
 	elseif ev.kind == "split" then
-		Effects.burst(pos, Color3.fromRGB(220, 255, 255), 45)
+		prismFlash[ev.index] = os.clock()
+		local color = Color3.fromRGB(220, 255, 255)
+		Effects.ring(pos, color, 20)
+		Effects.burst(pos, color, FX.BurstCount, FX.BurstSize)
+		Effects.burst(pos, Color3.fromHSV(math.random(), 0.6, 1), FX.BurstCount // 2, FX.BurstSize)
+		Effects.floatText(pos + Vector3.new(0, 3, 0), "x2!", Color3.fromRGB(255, 255, 150), FX.TextSeconds)
 		Effects.playAt("Split", pos)
 		if view.mine then
 			Effects.shake(Config.Shake.Throw)
@@ -301,17 +321,45 @@ RunService.Heartbeat:Connect(function()
 	end
 
 	for i, view in rings do
+		local ring = Config.Rings[i]
 		local center = TankSim.ringCenter(i, now)
-		local base = CFrame.new(center) * CFrame.Angles(0, clock * 0.8 * (if Config.Rings[i].speed >= 0 then -1 else 1), 0)
+		local base = CFrame.new(center) * CFrame.Angles(0, clock * 0.8 * (if ring.speed >= 0 then -1 else 1), 0)
+		-- コインがくぐった直後は、白く光ってふくらむ
+		local flash = 0
+		local started = ringFlash[i]
+		if started then
+			local t = (clock - started) / FX.FlashSeconds
+			if t >= 1 then
+				ringFlash[i] = nil
+			else
+				flash = math.sin(t * math.pi)
+			end
+		end
+		local grow = 1 + FX.FlashScale * flash
+		local color = ring.color:Lerp(Color3.new(1, 1, 1), flash * 0.8)
 		for k, part in view.parts do
-			part.CFrame = base * view.offsets[k]
+			local offset = view.offsets[k]
+			part.CFrame = base * (offset - offset.Position) + base:VectorToWorldSpace(offset.Position * grow)
+			part.Color = color
 		end
 	end
 
 	for i, part in prisms do
 		local center = TankSim.prismCenter(i, now)
-		part.CFrame = CFrame.new(center) * CFrame.Angles(clock * 0.9, clock * 1.3, math.rad(45))
-		part.Color = Color3.fromHSV((clock * 0.3 + i * 0.4) % 1, 0.35, 1)
+		local flash = 0
+		local started = prismFlash[i]
+		if started then
+			local t = (clock - started) / FX.FlashSeconds
+			if t >= 1 then
+				prismFlash[i] = nil
+			else
+				flash = math.sin(t * math.pi)
+			end
+		end
+		local spin = clock * (1 + flash * 4)
+		part.CFrame = CFrame.new(center) * CFrame.Angles(spin * 0.9, spin * 1.3, math.rad(45))
+		part.Size = Vector3.one * Config.Prisms[i].radius * 1.3 * (1 + 0.5 * flash)
+		part.Color = Color3.fromHSV((clock * 0.3 + i * 0.4) % 1, 0.35 * (1 - flash), 1)
 	end
 
 	updateCoins(now)
